@@ -1,0 +1,8 @@
+node_modules/
+dist/
+.firebase/
+*.local
+*.tsbuildinfo
+.cache/
+tools/graph-builder/target/
+/public/data/

@@ -1,0 +1,17 @@
+{
+  "updated": "2026-08-19",
+  "blockedWayIds": [
+    {
+      "wayId": 925450690,
+      "name": "八戸－室蘭",
+      "status": "suspended",
+      "since": "2022-02-01"
+    },
+    {
+      "wayId": 640903691,
+      "name": "宮古－室蘭",
+      "status": "suspended",
+      "since": "2020-04-01"
+    }
+  ]
+}

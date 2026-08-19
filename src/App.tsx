@@ -1,0 +1,201 @@
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { downloadGpx } from './gpx';
+import { DEFAULT_PROFILE, type Coordinate, type RouteCandidate, type RouteProfile, type WorkerResponse } from './types';
+
+const SATA: Coordinate = { lat: 31.001, lon: 130.659 };
+const SOYA: Coordinate = { lat: 45.523, lon: 141.936 };
+const MapView = lazy(() => import('./MapView').then((module) => ({ default: module.MapView })));
+const formatKm = (meters: number) => `${(meters / 1000).toLocaleString('ja-JP', { maximumFractionDigits: 1 })} km`;
+const formatDuration = (seconds: number) => `${Math.floor(seconds / 3600)}時間${Math.round((seconds % 3600) / 60)}分`;
+const loadProfile = (): RouteProfile => {
+  try {
+    const saved = JSON.parse(localStorage.getItem('route-clear-profile-v2') ?? '{}') as Partial<RouteProfile>;
+    return { ...DEFAULT_PROFILE, ...saved };
+  } catch { return DEFAULT_PROFILE; }
+};
+
+const controls: Array<{ key: keyof RouteProfile; label: string; unit: string; min: number; max: number; step: number }> = [
+  { key: 'signalStopProbability', label: '信号停止確率', unit: '', min: 0, max: 1, step: 0.01 },
+  { key: 'signalAverageWaitSeconds', label: '停止時の平均待ち', unit: '秒', min: 0, max: 300, step: 1 },
+  { key: 'signalDecelAccelLossSeconds', label: '信号の減速・再加速', unit: '秒/回', min: 0, max: 120, step: 1 },
+  { key: 'signalPassSlowdownSeconds', label: '青通過時の減速', unit: '秒/回', min: 0, max: 60, step: 1 },
+  { key: 'rightTurnArriveGreenProbability', label: '右折時・青到着確率', unit: '', min: 0, max: 1, step: 0.01 },
+  { key: 'rightTurnTwoStageLossSeconds', label: '青到着・二段階右折ロス', unit: '秒/回', min: 0, max: 300, step: 1 },
+  { key: 'rightTurnCrosswalkSuccessProbability', label: '赤到着・横断成功確率', unit: '', min: 0, max: 1, step: 0.01 },
+  { key: 'rightTurnCrosswalkSuccessLossSeconds', label: '赤到着・横断成功ロス', unit: '秒/回', min: 0, max: 300, step: 1 },
+  { key: 'rightTurnCrosswalkMissLossSeconds', label: '赤到着・横断失敗ロス', unit: '秒/回', min: 0, max: 300, step: 1 },
+  { key: 'uncontrolledRightTurnLossSeconds', label: '無信号・一時停止なしの右折', unit: '秒/回', min: 0, max: 120, step: 1 },
+  { key: 'uncontrolledLeftTurnLossSeconds', label: '無信号・一時停止なしの左折', unit: '秒/回', min: 0, max: 120, step: 1 },
+  { key: 'stopSignLossSeconds', label: '一時停止ロス', unit: '秒/回', min: 0, max: 120, step: 1 },
+  { key: 'narrowUrbanLossSecondsPerKm', label: '狭い市街地', unit: '秒/km', min: 0, max: 600, step: 5 },
+  { key: 'ascentLossSecondsPer100M', label: '上り（獲得標高100m）', unit: '秒/100m up', min: 0, max: 3600, step: 10 },
+  { key: 'switchbackDescentLossSecondsPerKm', label: '九十九折りの下り', unit: '秒/km', min: 0, max: 1200, step: 5 },
+  { key: 'ferrySpeedKmh', label: 'フェリー想定速度', unit: 'km/h', min: 5, max: 80, step: 1 },
+  { key: 'ferryBoardingLossSeconds', label: 'フェリー乗降ロス', unit: '秒/回', min: 0, max: 7200, step: 60 },
+  { key: 'maxFerryLegKm', label: 'フェリー1航路の上限', unit: 'km', min: 0, max: 1000, step: 5 },
+  { key: 'shinkansenTravelSeconds', label: '新青森〜新函館北斗', unit: '秒', min: 1800, max: 10800, step: 60 },
+  { key: 'shinkansenTransferLossSeconds', label: '新幹線・輪行乗換ロス', unit: '秒/回', min: 0, max: 10800, step: 60 },
+];
+
+export function App() {
+  const [points, setPoints] = useState<Coordinate[]>([SATA, SOYA]);
+  const [profile, setProfile] = useState<RouteProfile>(loadProfile);
+  const [routes, setRoutes] = useState<RouteCandidate[]>([]);
+  const [selected, setSelected] = useState<string>();
+  const [status, setStatus] = useState('地図を連続クリックして始点、経由地点、終点を指定できます');
+  const [progress, setProgress] = useState(0);
+  const [running, setRunning] = useState(false);
+  const [addingVia, setAddingVia] = useState(false);
+  const mapSequenceStartedRef = useRef(false);
+  const workerRef = useRef<Worker | undefined>(undefined);
+  const requestRef = useRef('');
+
+  useEffect(() => {
+    const worker = new Worker(new URL('./route.worker.ts', import.meta.url), { type: 'module' });
+    worker.onmessage = (event: MessageEvent<WorkerResponse>) => {
+      if (event.data.id !== requestRef.current) return;
+      if (event.data.type === 'progress') {
+        setStatus(event.data.message); setProgress(event.data.progress);
+      } else if (event.data.type === 'result') {
+        setRoutes(event.data.routes); setSelected(event.data.routes[0]?.id); setStatus(`${event.data.routes.length}件の候補を生成しました`); setProgress(1); setRunning(false);
+      } else {
+        setStatus(event.data.message); setRunning(false); setProgress(0);
+      }
+    };
+    workerRef.current = worker;
+    return () => worker.terminate();
+  }, []);
+
+  useEffect(() => { localStorage.setItem('route-clear-profile-v2', JSON.stringify(profile)); }, [profile]);
+
+  const selectedRoute = useMemo(() => routes.find((route) => route.id === selected), [routes, selected]);
+
+  const setMapPoint = (point: Coordinate) => {
+    setRoutes([]); setSelected(undefined);
+    if (addingVia && points.length >= 2) {
+      setPoints((current) => [...current.slice(0, -1), point, current.at(-1)!]);
+      setStatus(`経由地点${points.length - 1}を追加しました。続けて地図をクリックできます`);
+      return;
+    }
+    if (!mapSequenceStartedRef.current) {
+      setPoints([point]);
+      mapSequenceStartedRef.current = true;
+      setStatus('始点を指定しました。続けて終点をクリックしてください');
+      return;
+    }
+    setPoints((current) => [...current, point]);
+    setStatus(points.length === 1
+      ? '終点を指定しました。さらにクリックすると直前の終点が経由地点になります'
+      : `経由地点${points.length - 1}と新しい終点を指定しました`);
+  };
+
+  const search = () => {
+    if (points.length < 2 || !workerRef.current) { setStatus('始点と終点を指定してください'); return; }
+    const id = crypto.randomUUID();
+    requestRef.current = id; setRunning(true); setProgress(0.04); setStatus('探索を開始します');
+    mapSequenceStartedRef.current = false;
+    workerRef.current.postMessage({ type: 'route', id, points, profile, alternatives: 1 });
+  };
+
+  return (
+    <main className="app-shell">
+      <header className="topbar">
+        <div><span className="eyebrow">LONG DISTANCE ROUTING</span><h1>Route Clear</h1></div>
+        <span className="prototype-badge">日本全国・実道路探索版</span>
+      </header>
+
+      <section className="workspace">
+        <aside className="control-panel" aria-label="ルート条件">
+          <div className="panel-intro">
+            <p className="kicker">止まらないためのルート</p>
+            <h2>ロスを減らして、遠くへ。</h2>
+            <p>信号、狭路、急坂、九十九折りを秒に換算し、実効時間で比較します。</p>
+          </div>
+
+          <form onSubmit={(event) => { event.preventDefault(); search(); }}>
+            <fieldset>
+              <legend>地点</legend>
+              <div className="point-row"><span className="point-dot start">S</span><div><b>START</b><span>{points[0] ? `${points[0].lat.toFixed(4)}, ${points[0].lon.toFixed(4)}` : '地図で指定'}</span></div></div>
+              <div className="point-line" />
+              {points.slice(1, -1).map((point, index) => <div className="point-row" key={`${point.lat}:${point.lon}`}><span className="point-dot">{index + 1}</span><div><b>VIA {index + 1}</b><span>{point.lat.toFixed(4)}, {point.lon.toFixed(4)}</span></div></div>)}
+              <div className="point-row"><span className="point-dot goal">G</span><div><b>GOAL</b><span>{points[1] ? `${points.at(-1)!.lat.toFixed(4)}, ${points.at(-1)!.lon.toFixed(4)}` : '地図で指定'}</span></div></div>
+              <button className="text-button" type="button" aria-pressed={addingVia} onClick={() => {
+                setAddingVia((value) => {
+                  setStatus(value ? '経由地点の追加を終了しました' : '地図を連続クリックして経由地点を追加できます');
+                  return !value;
+                });
+              }}>{addingVia ? '経由地点の追加を終了' : '経由地点を追加'}</button>
+              <button className="text-button" type="button" onClick={() => { setPoints([SATA, SOYA]); setRoutes([]); setAddingVia(false); mapSequenceStartedRef.current = false; }}>佐多岬 → 宗谷岬に戻す</button>
+            </fieldset>
+
+            <fieldset>
+              <legend>走行条件</legend>
+              <label className="number-row" htmlFor="cruise-speed"><span>基準巡航速度</span><span className="number-control"><input id="cruise-speed" name="cruiseSpeedKmh" type="number" min="5" max="60" step="0.1" required value={profile.cruiseSpeedKmh} onChange={(e) => setProfile({ ...profile, cruiseSpeedKmh: Number(e.target.value) })} /><span>km/h</span></span></label>
+            </fieldset>
+
+            <fieldset>
+              <legend>ロス係数</legend>
+              <p className="field-help">ルートへ加算する実時間を直接指定します。</p>
+              <div className="number-list">
+                {controls.map((control) => (
+                  <label key={control.key} htmlFor={control.key} className="number-row">
+                    <span>{control.label}</span>
+                    <span className="number-control"><input id={control.key} name={control.key} type="number" min={control.min} max={control.max} step={control.step} required value={profile[control.key]} onChange={(e) => setProfile({ ...profile, [control.key]: Number(e.target.value) })} /><span>{control.unit}</span></span>
+                  </label>
+                ))}
+              </div>
+              <button className="text-button" type="button" onClick={() => setProfile({ ...DEFAULT_PROFILE })}>係数をデフォルト設定に戻す</button>
+            </fieldset>
+
+            <button className="primary-button" type="submit" disabled={running || points.length < 2}>{running ? '探索中…' : 'betterなルートを探索'}</button>
+          </form>
+
+          <div className="status" aria-live="polite">
+            <span>{status}</span>{running && <progress max="1" value={progress}>{Math.round(progress * 100)}%</progress>}
+          </div>
+        </aside>
+
+        <section className="map-stage">
+          <Suspense fallback={<div className="map map-loading">地図を読み込んでいます…</div>}>
+            <MapView points={points} routes={routes} selectedRouteId={selected} onMapPoint={setMapPoint} />
+          </Suspense>
+          {routes.length > 0 && <div className="results-panel">
+            <div className="result-tabs" role="tablist" aria-label="ルート候補">
+              {routes.map((route, index) => <button key={route.id} role="tab" aria-selected={selected === route.id} onClick={() => setSelected(route.id)}><small>ROUTE {index + 1}</small><b>{route.name}</b></button>)}
+            </div>
+            {selectedRoute && <div className="result-body">
+              <div className="headline-stat"><span>自転車走行距離</span><strong>{formatKm(selectedRoute.stats.cyclingDistanceM)}</strong><em>{formatDuration(selectedRoute.stats.durationS)}</em></div>
+              <dl className="metrics">
+                <div><dt>総移動距離</dt><dd>{formatKm(selectedRoute.stats.distanceM)}</dd></div>
+                <div><dt>フェリー</dt><dd>{formatKm(selectedRoute.stats.ferryDistanceM)}</dd></div>
+                <div><dt>新幹線</dt><dd>{formatKm(selectedRoute.stats.trainDistanceM)}</dd></div>
+                <div><dt>獲得標高</dt><dd>{Math.round(selectedRoute.stats.ascentM).toLocaleString()} m</dd></div>
+                <div><dt>推定ロス</dt><dd>{formatDuration(selectedRoute.stats.lossS)}</dd></div>
+                <div><dt>信号</dt><dd>{selectedRoute.stats.signals}</dd></div>
+                <div><dt>信号右折</dt><dd>{selectedRoute.stats.signalRightTurns}</dd></div>
+                <div><dt>無信号右折</dt><dd>{selectedRoute.stats.uncontrolledRightTurns}</dd></div>
+                <div><dt>無信号左折</dt><dd>{selectedRoute.stats.uncontrolledLeftTurns}</dd></div>
+                <div><dt>一時停止</dt><dd>{selectedRoute.stats.stopSigns}</dd></div>
+                <div><dt>上り区間</dt><dd>{formatKm(selectedRoute.stats.steepClimbM)}</dd></div>
+                <div><dt>狭路</dt><dd>{formatKm(selectedRoute.stats.narrowUrbanM)}</dd></div>
+                <div><dt>九十九折り下り</dt><dd>{formatKm(selectedRoute.stats.switchbackDescentM)}</dd></div>
+              </dl>
+              <dl className="loss-metrics">
+                <div><dt>信号ロス</dt><dd>{formatDuration(selectedRoute.stats.losses.signals ?? 0)}</dd></div>
+                <div><dt>右折ロス</dt><dd>{formatDuration(selectedRoute.stats.losses.rightTurns ?? 0)}</dd></div>
+                <div><dt>無信号右左折ロス</dt><dd>{formatDuration(selectedRoute.stats.losses.uncontrolledTurns ?? 0)}</dd></div>
+                <div><dt>一時停止ロス</dt><dd>{formatDuration(selectedRoute.stats.losses.stopSigns ?? 0)}</dd></div>
+                <div><dt>狭路ロス</dt><dd>{formatDuration(selectedRoute.stats.losses.narrowUrban ?? 0)}</dd></div>
+                <div><dt>上りロス</dt><dd>{formatDuration(selectedRoute.stats.losses.steepClimb ?? 0)}</dd></div>
+                <div><dt>九十九折りロス</dt><dd>{formatDuration(selectedRoute.stats.losses.switchbacks ?? 0)}</dd></div>
+                <div><dt>フェリーロス</dt><dd>{formatDuration(selectedRoute.stats.losses.ferries ?? 0)}</dd></div>
+                <div><dt>新幹線乗換ロス</dt><dd>{formatDuration(selectedRoute.stats.losses.shinkansen ?? 0)}</dd></div>
+              </dl>
+              <button className="download-button" onClick={() => downloadGpx(selectedRoute, points)}>GPXをダウンロード</button>
+            </div>}
+          </div>}
+        </section>
+      </section>
+    </main>
+  );
+}
