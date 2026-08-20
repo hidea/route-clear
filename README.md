@@ -4,10 +4,17 @@
 
 ## 起動
 
+道路データはGitに含まれないため、**初回起動前にデータ生成が必須**です。Node.jsに加えてRustツールチェーンが必要です。
+
 ```sh
 npm install
+npm run data:build
 npm run dev
 ```
+
+`npm run data:build`は約3.75GiBの探索データを`public/data/`へ生成します。初回は約4.8GBのOSM PBFと国土地理院DEMも取得するため、空き容量と通信量を確保してください。PBFとDEMは`.cache/`へ保存され、2回目以降は再利用されます。
+
+すでに`public/data/manifest.json`と各`.rcg`・`.rcs`が生成済みの場合は、データ生成を省略できます。
 
 本番相当の確認:
 
@@ -18,16 +25,12 @@ npm run build
 npm run preview
 ```
 
-`dist/`だけで動作します。FirebaseではHostingだけを使用します。
-
-```sh
-npx firebase-tools deploy --only hosting
-```
+`dist/`だけで動作します。
 
 ## 実装済み
 
 - MapLibreによる地図操作。連続クリックは最初を始点、最後を終点、その間を経由地点として扱う
-- 経由地点追加モードでは、終了ボタンを押すまで地図の連続クリックで複数地点を追加
+- 地点間の＋で挿入区間を選び、地図クリックで経由地点を追加。地点の個別削除にも対応
 - Web Worker内の実道路A*探索
 - 佐多岬→宗谷岬を含む日本全国の連続探索と自転車対応フェリー
 - 新青森→新函館北斗の輪行・北海道新幹線リンク（57分＋調整可能な乗換ロス）
@@ -53,7 +56,6 @@ npx firebase-tools deploy --only hosting
 - 自転車走行距離を主表示し、総移動距離・フェリー距離・新幹線距離、時間、獲得標高、ロス内訳も表示
 - 標高付きGPX 1.1ダウンロード
 - Service Workerによるバージョン別ローカルキャッシュ
-- Firebase Hosting設定
 
 ## データ
 
@@ -69,7 +71,7 @@ npx firebase-tools deploy --only hosting
 
 地方PBFの実収録範囲はマニフェストの矩形範囲と完全には一致しません。指定点から地方グラフへのスナップが5kmを超えた場合は、誤った遠距離スナップを避けるため全国概要グラフへ自動的に切り替えます。
 
-## データ再生成
+## データ生成の詳細
 
 ```sh
 npm run data:build
@@ -84,7 +86,7 @@ npm run data:build
 5. OSM右左折制限を抽出
 6. 運休フェリー設定をコピー
 7. SHA-256付きマニフェストを生成
-8. 配備容量上限を検査
+8. 生成データ容量を検査
 
 `public/data/`はすべて生成物で、Git管理対象外です。運休航路の正本は`config/ferry-status.json`としてGit管理します。PBFは`.cache/osm/`、DEMは`.cache/gsi-dem-z10/`へ保存され、2回目以降は再利用されます。初回は約4.8GBのPBFダウンロードが必要です。
 
