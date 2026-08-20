@@ -2,7 +2,7 @@
 import type { Coordinate, RouteCandidate, RouteProfile, RouteRequest, WorkerResponse } from './types';
 import { aStar, edgeCost, nearestNode } from './routing/astar';
 import { attachRoutingShapes, parseRoutingGraph, shapePoint, type PackedRoutingGraph } from './routing/binary';
-import { expectedRightTurnLoss, nearestPackedNode, packedAStar, packedEdgeLosses, packedTurnAngle, uncontrolledTurn } from './routing/packedAstar';
+import { advanceSignalCluster, expectedRightTurnLoss, nearestPackedNode, packedAStarDetailed, packedEdgeLosses, packedEdgeTurnAngle, packedSignalStopProbability, type SignalClusterState, uncontrolledTurn } from './routing/packedAstar';
 import type { GraphEdge, RoutingGraph } from './routing/graph';
 
 const ctx: DedicatedWorkerGlobalScope = self as unknown as DedicatedWorkerGlobalScope;
@@ -72,7 +72,7 @@ function candidate(id: string, name: string, points: Coordinate[], profile: Rout
   const losses = {
     signals: signals * signalLoss,
     rightTurns: rightTurns * expectedRightTurnLoss(profile),
-    uncontrolledTurns: uncontrolledRightTurns * profile.uncontrolledRightTurnLossSeconds + uncontrolledLeftTurns * profile.uncontrolledLeftTurnLossSeconds,
+    uncontrolledTurns: uncontrolledRightTurns * profile.uncontrolledRightTurnLossSeconds + uncontrolledLeftTurns * profile.leftTurnSlowdownLossSeconds,
     stopSigns: stops * profile.stopSignLossSeconds,
     narrowUrban: narrowUrbanM / 1000 * profile.narrowUrbanLossSecondsPerKm,
     steepClimb: ascentM / 100 * profile.ascentLossSecondsPer100M,
@@ -180,19 +180,24 @@ function graphCandidate(graph: RoutingGraph, points: Coordinate[], profile: Rout
 function packedCandidate(graph: PackedRoutingGraph, points: Coordinate[], profile: RouteProfile, id = 'real-road', name = '実道路・ロス最小', evaluationProfile = profile, options: { avoidFerries?: boolean; avoidFerriesSouthOf?: number } = {}): RouteCandidate {
   const snapped = points.map((point) => nearestPackedNode(graph, point));
   const path: number[] = [];
+  const pathEdges: number[] = [];
   for (let index = 1; index < snapped.length; index += 1) {
-    const segment = packedAStar(graph, snapped[index - 1], snapped[index], profile, options);
-    if (!segment.length) throw new Error(`経由区間${index}の実道路経路がありません`);
-    path.push(...(path.length ? segment.slice(1) : segment));
+    const segment = packedAStarDetailed(graph, snapped[index - 1], snapped[index], profile, options);
+    if (!segment.nodes.length) throw new Error(`経由区間${index}の実道路経路がありません`);
+    path.push(...(path.length ? segment.nodes.slice(1) : segment.nodes));
+    pathEdges.push(...segment.edges);
   }
   let distanceM = 0, cyclingDistanceM = 0, ferryDistanceM = 0, trainDistanceM = 0, durationS = 0, ascentM = 0, signals = 0, signalRightTurns = 0, uncontrolledRightTurns = 0, uncontrolledLeftTurns = 0, stopSigns = 0, steepClimbM = 0, switchbackDescentM = 0, narrowUrbanM = 0;
   const losses = { signals: 0, rightTurns: 0, uncontrolledTurns: 0, stopSigns: 0, narrowUrban: 0, steepClimb: 0, switchbacks: 0, ferries: 0, shinkansen: 0 };
+  let signalCluster: SignalClusterState = { count: 0, distanceM: 0, travelS: 0 };
   for (let index = 1; index < path.length; index += 1) {
     const from = path[index - 1], to = path[index];
-    let edge = graph.edgeOffsets[from];
-    while (edge < graph.edgeOffsets[from + 1] && graph.edgeTo[edge] !== to) edge += 1;
-    if (edge === graph.edgeOffsets[from + 1]) continue;
-    const edgeLosses = packedEdgeLosses(graph, from, edge, evaluationProfile);
+    const edge = pathEdges[index - 1];
+    const edgeLosses = packedEdgeLosses(graph, from, edge, evaluationProfile, packedSignalStopProbability(graph, edge, evaluationProfile));
+    const previousEdge = index >= 2 ? pathEdges[index - 2] : -1;
+    const cluster = advanceSignalCluster(graph, index >= 2 ? path[index - 2] : -1, from, edge, edgeLosses.base, signalCluster, previousEdge);
+    edgeLosses.signals *= cluster.factor;
+    signalCluster = cluster.state;
     const edgeDistance = graph.distanceDm[edge] / 10;
     distanceM += edgeDistance;
     if (graph.highway[edge] === 17) ferryDistanceM += edgeDistance;
@@ -206,14 +211,11 @@ function packedCandidate(graph: PackedRoutingGraph, points: Coordinate[], profil
     if (edgeLosses.switchbacks > 0) switchbackDescentM += edgeDistance;
     ascentM += edgeLosses.ascentM;
     if (index >= 2) {
-      const previousFrom = path[index - 2];
-      let previousEdge = graph.edgeOffsets[previousFrom];
-      while (previousEdge < graph.edgeOffsets[previousFrom + 1] && graph.edgeTo[previousEdge] !== from) previousEdge += 1;
-      if (graph.highway[edge] === 17 && (previousEdge === graph.edgeOffsets[previousFrom + 1] || graph.highway[previousEdge] !== 17)) { losses.ferries += evaluationProfile.ferryBoardingLossSeconds; durationS += evaluationProfile.ferryBoardingLossSeconds; }
-      if (graph.highway[edge] === 20 && (previousEdge === graph.edgeOffsets[previousFrom + 1] || graph.highway[previousEdge] !== 20)) { losses.shinkansen += evaluationProfile.shinkansenTransferLossSeconds; durationS += evaluationProfile.shinkansenTransferLossSeconds; }
-      const angle = packedTurnAngle(graph, path[index - 2], from, to);
+      if (graph.highway[edge] === 17 && (previousEdge < 0 || graph.highway[previousEdge] !== 17)) { losses.ferries += evaluationProfile.ferryBoardingLossSeconds; durationS += evaluationProfile.ferryBoardingLossSeconds; }
+      if (graph.highway[edge] === 20 && (previousEdge < 0 || graph.highway[previousEdge] !== 20)) { losses.shinkansen += evaluationProfile.shinkansenTransferLossSeconds; durationS += evaluationProfile.shinkansenTransferLossSeconds; }
+      const angle = packedEdgeTurnAngle(graph, previousEdge, edge);
       if ((graph.flags[from] & 1) && angle > 45) { const value = expectedRightTurnLoss(evaluationProfile); signalRightTurns += 1; losses.rightTurns += value; durationS += value; }
-      const uncontrolled = uncontrolledTurn(graph, path[index - 2], from, edge, evaluationProfile);
+      const uncontrolled = uncontrolledTurn(graph, path[index - 2], from, edge, evaluationProfile, previousEdge);
       if (uncontrolled.direction === 'right') uncontrolledRightTurns += 1;
       if (uncontrolled.direction === 'left') uncontrolledLeftTurns += 1;
       losses.uncontrolledTurns += uncontrolled.seconds; durationS += uncontrolled.seconds;
@@ -223,10 +225,8 @@ function packedCandidate(graph: PackedRoutingGraph, points: Coordinate[], profil
   const coordinates: Array<[number, number, number]> = [];
   if (path.length) coordinates.push([graph.lonE7[path[0]] / 1e7, graph.latE7[path[0]] / 1e7, graph.elevationsDm[path[0]] === -32768 ? 0 : graph.elevationsDm[path[0]] / 10]);
   for (let index = 1; index < path.length; index += 1) {
-    const from = path[index - 1], to = path[index];
-    let edge = graph.edgeOffsets[from];
-    while (edge < graph.edgeOffsets[from + 1] && graph.edgeTo[edge] !== to) edge += 1;
-    if (graph.shapeOffsets && graph.shapeView && edge < graph.edgeOffsets[from + 1]) {
+    const to = path[index], edge = pathEdges[index - 1];
+    if (graph.shapeOffsets && graph.shapeView) {
       for (let point = graph.shapeOffsets[edge]; point < graph.shapeOffsets[edge + 1]; point += 1) coordinates.push(shapePoint(graph, point));
     }
     coordinates.push([graph.lonE7[to] / 1e7, graph.latE7[to] / 1e7, graph.elevationsDm[to] === -32768 ? 0 : graph.elevationsDm[to] / 10]);
@@ -243,7 +243,7 @@ const balancedProfile = (profile: RouteProfile): RouteProfile => ({
   rightTurnCrosswalkSuccessLossSeconds: profile.rightTurnCrosswalkSuccessLossSeconds * 0.4,
   rightTurnCrosswalkMissLossSeconds: profile.rightTurnCrosswalkMissLossSeconds * 0.4,
   uncontrolledRightTurnLossSeconds: profile.uncontrolledRightTurnLossSeconds * 0.4,
-  uncontrolledLeftTurnLossSeconds: profile.uncontrolledLeftTurnLossSeconds * 0.4,
+  leftTurnSlowdownLossSeconds: profile.leftTurnSlowdownLossSeconds * 0.4,
   stopSignLossSeconds: profile.stopSignLossSeconds * 0.4,
   narrowUrbanLossSecondsPerKm: profile.narrowUrbanLossSecondsPerKm * 0.4,
   ascentLossSecondsPer100M: profile.ascentLossSecondsPer100M * 0.4,
@@ -275,12 +275,22 @@ ctx.onmessage = async (event: MessageEvent<RouteRequest>) => {
       const crossesFromKyushu = request.points[0].lat < 34.2 && request.points.at(-1)!.lat > 34.5;
       let routes: RouteCandidate[];
       if (packed && crossesFromKyushu) {
+        const candidates: RouteCandidate[] = [];
         progress('関門海峡経由を探索中', 0.58);
-        const kanmon = packedCandidate(graph as PackedRoutingGraph, request.points, request.profile, 'kanmon', '関門海峡経由', request.profile, { avoidFerriesSouthOf: 34.5 });
+        try {
+          candidates.push(packedCandidate(graph as PackedRoutingGraph, request.points, request.profile, 'kanmon', '関門海峡経由', request.profile, { avoidFerriesSouthOf: 34.5 }));
+        } catch {
+          // A missing optional candidate must not discard another independently valid route.
+        }
         progress('臼杵・八幡浜フェリー経由を探索中', 0.76);
         const ferryPoints = [request.points[0], { lat: 33.126, lon: 131.818 }, { lat: 33.457, lon: 132.437 }, ...request.points.slice(1)];
-        const ferry = packedCandidate(graph as PackedRoutingGraph, ferryPoints, request.profile, 'usuki-yawatahama', '臼杵→八幡浜フェリー経由');
-        routes = [kanmon, ferry].sort((a, b) => a.stats.durationS - b.stats.durationS);
+        try {
+          candidates.push(packedCandidate(graph as PackedRoutingGraph, ferryPoints, request.profile, 'usuki-yawatahama', '臼杵→八幡浜フェリー経由'));
+        } catch {
+          // Keep the independently valid Kanmon candidate when this alternative is unavailable.
+        }
+        if (candidates.length === 0) throw new Error('九州から本州方面への実道路経路がありません');
+        routes = candidates.sort((a, b) => a.stats.durationS - b.stats.durationS);
       } else {
         routes = [packed ? packedCandidate(graph as PackedRoutingGraph, request.points, request.profile) : graphCandidate(graph as RoutingGraph, request.points, request.profile)];
       }

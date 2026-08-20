@@ -204,6 +204,12 @@ T_edge = 区間距離 / 予測速度
 - 探索グラフは交差点等の判断点へ圧縮するが、辺のOSM中間形状点を別サイドカーに保持する。各形状点へDEM標高を埋め込み、獲得標高と上りロスは辺内の正の標高差を累積して求める。地図とGPXも同じ形状点を使用する。
 - 短い標高ノイズを坂と誤認しないよう、移動平均などで標高列を平滑化する。
 - 下りは過大な速度を仮定せず、安全上限速度を設ける。
+- 路面はOSMの`surface`を優先し、未登録の場合は`tracktype`から補完する。`grade1`は舗装相当、`grade2`は締固め路面、`grade3`は未舗装、`grade4`と`grade5`は土系路面として扱う。
+- 未舗装路の速度は2区分とし、`grade2`相当を既定16km/h、`grade3`以下を既定10km/hとする。UIからそれぞれ変更できるようにする。
+- 獲得標高による上りロスは、基準巡航速度と各エッジの実効速度の比で補正する。未舗装路などの低速区間では、同じ獲得標高でも上りロスを大きく評価する。
+- 半径500m内に道路判断ノードが24個以上ある地点を市街地と推定する。市街地の速度は固定値ではなく基準巡航速度への倍率とし、trunk 0.96、primary 0.94、secondary 0.92、tertiary 0.88、unclassified/road 0.78、residential 0.74、living_street 0.65、service 0.56を既定値とする。
+- `footway`と`pedestrian`は収録する。`bicycle=yes/designated/permissive`が明示された歩道は安全確認と歩行者優先を考慮して基準巡航速度の60%で評価し、通行可否が未指定の歩道と`bicycle=dismount`は押し歩き区間として3km/hで評価する。`bicycle=no/private`は収録しない。
+- `highway=path`で`surface`と`tracktype`がともに不明な区間は、自転車で走行可能な路面と推定せず、押し歩き区間として3km/hで評価する。舗装路面が明示された`path`にはこの補正を適用しない。
 
 ### 7.4 信号直進・左折
 
@@ -222,6 +228,8 @@ E[L_signal]
 - `L_slowdown`: 停止しない場合の安全確認・減速ロス
 
 信号周期が不明なMVPでは、交差点規模、交差道路の道路クラス、進行方向に応じた既定値を使用する。
+同等クラスの道路同士では設定値をそのまま使い、走行道路が交差道路より上位なら停止確率を0.15下げ、下位なら0.15上げる。確率は0から1の範囲へ収める。
+同一道路クラスを直進する連続信号は、信号間300m以下かつ走行60秒以下の場合に最大3個まで同一クラスターとする。クラスター内の2個目と3個目は、信号状態の相関を考慮して通常の信号期待ロスの25%を加算する。右左折、道路クラスの変更、距離または時間の超過でクラスターをリセットする。
 
 ### 7.5 九十九折りの下りコスト
 
@@ -429,13 +437,15 @@ UIでは抽象的な「弱い・標準・強い」や倍率を使用せず、停
     "signalAverageWaitSeconds": 30,
     "signalDecelAccelLossSeconds": 10,
     "signalPassSlowdownSeconds": 2,
+    "grade2SpeedKmh": 16,
+    "grade3OrWorseSpeedKmh": 10,
     "rightTurnArriveGreenProbability": 0.5,
     "rightTurnTwoStageLossSeconds": 22,
     "rightTurnCrosswalkSuccessProbability": 0.9,
     "rightTurnCrosswalkSuccessLossSeconds": 6,
     "rightTurnCrosswalkMissLossSeconds": 35,
     "uncontrolledRightTurnLossSeconds": 6,
-    "uncontrolledLeftTurnLossSeconds": 4,
+    "leftTurnSlowdownLossSeconds": 4,
     "stopSignLossSeconds": 9,
     "narrowUrbanLossSecondsPerKm": 75,
     "ascentLossSecondsPer100M": 240,

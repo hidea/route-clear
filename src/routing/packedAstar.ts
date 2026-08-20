@@ -42,7 +42,19 @@ export function nearestPackedNode(graph: PackedRoutingGraph, point: { lat: numbe
 
 export type EdgeLosses = { base: number; signals: number; stopSigns: number; narrowUrban: number; steepClimb: number; switchbacks: number; grade: number; ascentM: number };
 
-export function packedEdgeLosses(graph: PackedRoutingGraph, from: number, edge: number, profile: RouteProfile): EdgeLosses {
+const urbanSpeedFactor = (highway: number) => {
+  if (highway === 1 || highway === 2) return 0.96;
+  if (highway === 3 || highway === 4) return 0.94;
+  if (highway === 5 || highway === 6) return 0.92;
+  if (highway === 7 || highway === 8) return 0.88;
+  if (highway === 9 || highway === 13) return 0.78;
+  if (highway === 10) return 0.74;
+  if (highway === 11) return 0.65;
+  if (highway === 12) return 0.56;
+  return 1;
+};
+
+export function packedEdgeLosses(graph: PackedRoutingGraph, from: number, edge: number, profile: RouteProfile, signalStopProbability = profile.signalStopProbability): EdgeLosses {
   const target = graph.edgeTo[edge], distanceM = graph.distanceDm[edge] / 10;
   const fromElevation = graph.elevationsDm[from], toElevation = graph.elevationsDm[target];
   const elevationKnown = fromElevation !== -32768 && toElevation !== -32768;
@@ -51,19 +63,90 @@ export function packedEdgeLosses(graph: PackedRoutingGraph, from: number, edge: 
   const elevationDeltaM = elevationKnown && !graph.tunnel[edge] ? (toElevation - fromElevation) / 10 : 0;
   const grade = distanceM === 0 ? 0 : elevationDeltaM / distanceM;
   const ascentM = graph.edgeAscentDm ? graph.edgeAscentDm[edge] / 10 : Math.max(0, elevationDeltaM);
-  const surfaceFactor = graph.surface[edge] >= 7 ? 0.62 : graph.surface[edge] >= 5 ? 0.78 : 1;
-  const speedKmh = graph.highway[edge] === 17 ? profile.ferrySpeedKmh : profile.cruiseSpeedKmh * surfaceFactor;
+  const pedestrianFactor = graph.highway[edge] === 18 || graph.highway[edge] === 19 ? 0.6 : 1;
+  const urbanRoadSpeedKmh = profile.cruiseSpeedKmh * pedestrianFactor * (graph.urban?.[edge] ? urbanSpeedFactor(graph.highway[edge]) : 1);
+  const roadSpeedKmh = graph.highway[edge] === 21 || graph.highway[edge] === 22 || (graph.highway[edge] === 15 && graph.surface[edge] === 0)
+    ? 3
+    : graph.surface[edge] >= 7
+    ? Math.min(urbanRoadSpeedKmh, profile.grade3OrWorseSpeedKmh)
+    : graph.surface[edge] >= 5
+      ? Math.min(urbanRoadSpeedKmh, profile.grade2SpeedKmh)
+      : urbanRoadSpeedKmh;
+  const speedKmh = graph.highway[edge] === 17 ? profile.ferrySpeedKmh : roadSpeedKmh;
   const base = graph.highway[edge] === 20 ? profile.shinkansenTravelSeconds : distanceM / (speedKmh / 3.6);
-  const signals = graph.flags[target] & 1 ? profile.signalStopProbability * (profile.signalAverageWaitSeconds + profile.signalDecelAccelLossSeconds) + (1 - profile.signalStopProbability) * profile.signalPassSlowdownSeconds : 0;
+  const signals = graph.flags[target] & 1 ? signalStopProbability * (profile.signalAverageWaitSeconds + profile.signalDecelAccelLossSeconds) + (1 - signalStopProbability) * profile.signalPassSlowdownSeconds : 0;
   const stopSigns = graph.flags[target] & 2 ? profile.stopSignLossSeconds : 0;
-  const inferredNarrow = graph.widthDm[edge] >= 0 ? graph.widthDm[edge] < 35 : graph.lanes[edge] === 1 || [11, 12, 15, 18, 19].includes(graph.highway[edge]);
+  const inferredNarrow = graph.widthDm[edge] >= 0 ? graph.widthDm[edge] < 35 : graph.lanes[edge] === 1 || [11, 12, 15, 18, 19, 21, 22].includes(graph.highway[edge]);
   const narrowUrban = inferredNarrow ? distanceM / 1000 * profile.narrowUrbanLossSecondsPerKm : 0;
-  const steepClimb = ascentM / 100 * profile.ascentLossSecondsPer100M;
+  const ascentSpeedFactor = graph.highway[edge] === 17 || graph.highway[edge] === 20
+    ? 1
+    : profile.cruiseSpeedKmh / roadSpeedKmh;
+  const steepClimb = ascentM / 100 * profile.ascentLossSecondsPer100M * ascentSpeedFactor;
   const switchbacks = grade < -0.05 && graph.hairpins[edge] >= 3 ? distanceM / 1000 * profile.switchbackDescentLossSecondsPerKm : 0;
   return { base, signals, stopSigns, narrowUrban, steepClimb, switchbacks, grade, ascentM };
 }
 
+const roadPriority = (highway: number) => {
+  if (highway === 1 || highway === 2) return 0;
+  if (highway === 3 || highway === 4) return 1;
+  if (highway === 5 || highway === 6) return 2;
+  if (highway === 7 || highway === 8) return 3;
+  if (highway === 9 || highway === 16) return 4;
+  if (highway >= 10 && highway <= 13) return 5;
+  if ((highway >= 14 && highway <= 19) || highway === 21 || highway === 22) return 6;
+  return undefined;
+};
+
+export type SignalClusterState = { count: number; distanceM: number; travelS: number };
+
+export function advanceSignalCluster(
+  graph: PackedRoutingGraph,
+  previous: number,
+  current: number,
+  edge: number,
+  edgeTravelS: number,
+  state: SignalClusterState,
+  incomingEdgeOverride = -1,
+) {
+  let next = { ...state };
+  if (previous >= 0) {
+    const incoming = incomingEdgeOverride >= 0 ? incomingEdgeOverride : incomingEdge(graph, previous, current);
+    const sameRoadClass = incoming >= 0 && roadPriority(graph.highway[incoming]) === roadPriority(graph.highway[edge]);
+    if (!sameRoadClass || Math.abs(packedEdgeTurnAngle(graph, incoming, edge)) > 45) next = { count: 0, distanceM: 0, travelS: 0 };
+  }
+  next.distanceM += graph.distanceDm[edge] / 10;
+  next.travelS += edgeTravelS;
+  const target = graph.edgeTo[edge];
+  if (!(graph.flags[target] & 1)) {
+    if (next.distanceM > 300 || next.travelS > 60) next = { count: 0, distanceM: 0, travelS: 0 };
+    return { factor: 1, state: next };
+  }
+  const clustered = next.count > 0 && next.count < 3 && next.distanceM <= 300 && next.travelS <= 60;
+  return { factor: clustered ? 0.25 : 1, state: { count: clustered ? next.count + 1 : 1, distanceM: 0, travelS: 0 } };
+}
+
+export function packedSignalStopProbability(graph: PackedRoutingGraph, incomingEdge: number, profile: RouteProfile) {
+  const node = graph.edgeTo[incomingEdge];
+  if (!(graph.flags[node] & 1)) return 0;
+  const incomingPriority = roadPriority(graph.highway[incomingEdge]);
+  if (incomingPriority === undefined) return profile.signalStopProbability;
+  let competingPriority: number | undefined;
+  for (let edge = graph.edgeOffsets[node]; edge < graph.edgeOffsets[node + 1]; edge += 1) {
+    if (graph.edgeWayIds[edge] === graph.edgeWayIds[incomingEdge]) continue;
+    const priority = roadPriority(graph.highway[edge]);
+    if (priority !== undefined && (competingPriority === undefined || priority < competingPriority)) competingPriority = priority;
+  }
+  if (competingPriority === undefined || competingPriority === incomingPriority) return profile.signalStopProbability;
+  const adjustment = incomingPriority < competingPriority ? -0.15 : 0.15;
+  return Math.min(1, Math.max(0, profile.signalStopProbability + adjustment));
+}
+
 export function packedTurnAngle(graph: PackedRoutingGraph, previous: number, current: number, next: number) { return turnAngle(graph, previous, current, next); }
+export function packedEdgeTurnAngle(graph: PackedRoutingGraph, incomingEdge: number, outgoingEdge: number) {
+  const incoming = graph.endBearing[incomingEdge] / 256 * 360;
+  const outgoing = graph.startBearing[outgoingEdge] / 256 * 360;
+  return ((outgoing - incoming + 540) % 360) - 180;
+}
 export function expectedRightTurnLoss(profile: RouteProfile) {
   const redLoss = profile.rightTurnCrosswalkSuccessProbability * profile.rightTurnCrosswalkSuccessLossSeconds
     + (1 - profile.rightTurnCrosswalkSuccessProbability) * profile.rightTurnCrosswalkMissLossSeconds;
@@ -71,12 +154,11 @@ export function expectedRightTurnLoss(profile: RouteProfile) {
     + (1 - profile.rightTurnArriveGreenProbability) * redLoss;
 }
 
-function restrictedTurn(graph: PackedRoutingGraph, previous: number, via: number, outgoingEdge: number) {
+function restrictedTurn(graph: PackedRoutingGraph, via: number, incoming: number, outgoingEdge: number) {
   if (!graph.turnRules) return false;
   if (graph.turnRuleNodes && !graph.turnRuleNodes.has(graph.nodeIds[via])) return false;
-  let fromWay = -1;
-  for (let edge = graph.edgeOffsets[previous]; edge < graph.edgeOffsets[previous + 1]; edge += 1) if (graph.edgeTo[edge] === via) { fromWay = graph.edgeWayIds[edge]; break; }
-  if (fromWay < 0) return false;
+  if (incoming < 0) return false;
+  const fromWay = graph.edgeWayIds[incoming];
   const rule = graph.turnRules.get(`${graph.nodeIds[via]}:${fromWay}`);
   if (!rule) return false;
   const toWay = graph.edgeWayIds[outgoingEdge];
@@ -88,20 +170,28 @@ function incomingEdge(graph: PackedRoutingGraph, previous: number, current: numb
   return -1;
 }
 
-export function uncontrolledTurn(graph: PackedRoutingGraph, previous: number, current: number, outgoingEdge: number, profile: RouteProfile) {
-  if (graph.flags[current] & 3) return { direction: 'straight' as const, seconds: 0 };
-  const incoming = incomingEdge(graph, previous, current);
+export function uncontrolledTurn(graph: PackedRoutingGraph, previous: number, current: number, outgoingEdge: number, profile: RouteProfile, incomingEdgeOverride = -1) {
+  if (graph.flags[current] & 2) return { direction: 'straight' as const, seconds: 0 };
+  const incoming = incomingEdgeOverride >= 0 ? incomingEdgeOverride : incomingEdge(graph, previous, current);
   if (incoming < 0 || graph.edgeWayIds[incoming] === graph.edgeWayIds[outgoingEdge]) return { direction: 'straight' as const, seconds: 0 };
   if (graph.highway[incoming] >= 17 || graph.highway[outgoingEdge] >= 17) return { direction: 'straight' as const, seconds: 0 };
-  const angle = turnAngle(graph, previous, current, graph.edgeTo[outgoingEdge]);
-  if (angle > 45) return { direction: 'right' as const, seconds: profile.uncontrolledRightTurnLossSeconds };
-  if (angle < -45) return { direction: 'left' as const, seconds: profile.uncontrolledLeftTurnLossSeconds };
+  const angle = packedEdgeTurnAngle(graph, incoming, outgoingEdge);
+  if (angle > 45) return graph.flags[current] & 1
+    ? { direction: 'straight' as const, seconds: 0 }
+    : { direction: 'right' as const, seconds: profile.uncontrolledRightTurnLossSeconds };
+  if (angle < -45) return { direction: 'left' as const, seconds: profile.leftTurnSlowdownLossSeconds };
   return { direction: 'straight' as const, seconds: 0 };
 }
 
-export function packedAStar(graph: PackedRoutingGraph, start: number, goal: number, profile: RouteProfile, options: { avoidFerries?: boolean; avoidFerriesSouthOf?: number } = {}) {
+export type PackedPath = { nodes: number[]; edges: number[] };
+
+export function packedAStarDetailed(graph: PackedRoutingGraph, start: number, goal: number, profile: RouteProfile, options: { avoidFerries?: boolean; avoidFerriesSouthOf?: number } = {}): PackedPath {
   const costs = new Float64Array(graph.latE7.length); costs.fill(Infinity); costs[start] = 0;
   const previous = new Int32Array(graph.latE7.length); previous.fill(-1);
+  const previousEdge = new Int32Array(graph.latE7.length); previousEdge.fill(-1);
+  const signalClusterCount = new Uint8Array(graph.latE7.length);
+  const signalClusterDistanceM = new Float64Array(graph.latE7.length);
+  const signalClusterTravelS = new Float64Array(graph.latE7.length);
   const heap = new Heap(); heap.push(0, start);
   const goalLat = graph.latE7[goal] / 1e7, goalLon = graph.lonE7[goal] / 1e7, speed = profile.cruiseSpeedKmh / 3.6;
   while (heap.length) {
@@ -111,25 +201,40 @@ export function packedAStar(graph: PackedRoutingGraph, start: number, goal: numb
       if (options.avoidFerries && graph.highway[edge] === 17) continue;
       if (options.avoidFerriesSouthOf !== undefined && graph.highway[edge] === 17 && graph.latE7[node] / 1e7 < options.avoidFerriesSouthOf) continue;
       if (graph.highway[edge] === 17 && (graph.ferryWayDistanceM.get(graph.edgeWayIds[edge]) ?? Infinity) > profile.maxFerryLegKm * 1000) continue;
-      if (previous[node] >= 0 && restrictedTurn(graph, previous[node], node, edge)) continue;
-      const target = graph.edgeTo[edge], losses = packedEdgeLosses(graph, node, edge, profile);
+      const incoming = previousEdge[node];
+      if (incoming >= 0 && restrictedTurn(graph, node, incoming, edge)) continue;
+      const target = graph.edgeTo[edge], losses = packedEdgeLosses(graph, node, edge, profile, packedSignalStopProbability(graph, edge, profile));
+      const cluster = advanceSignalCluster(graph, previous[node], node, edge, losses.base, {
+        count: signalClusterCount[node], distanceM: signalClusterDistanceM[node], travelS: signalClusterTravelS[node],
+      }, incoming);
+      losses.signals *= cluster.factor;
       let turnLoss = 0;
       if (previous[node] >= 0) {
-        const incoming = incomingEdge(graph, previous[node], node);
         if (graph.highway[edge] === 17 && (incoming < 0 || graph.highway[incoming] !== 17)) turnLoss += profile.ferryBoardingLossSeconds;
         if (graph.highway[edge] === 20 && (incoming < 0 || graph.highway[incoming] !== 20)) turnLoss += profile.shinkansenTransferLossSeconds;
-        const angle = turnAngle(graph, previous[node], node, target);
+        const angle = packedEdgeTurnAngle(graph, incoming, edge);
         if ((graph.flags[node] & 1) && angle > 45) turnLoss += expectedRightTurnLoss(profile);
-        turnLoss += uncontrolledTurn(graph, previous[node], node, edge, profile).seconds;
+        turnLoss += uncontrolledTurn(graph, previous[node], node, edge, profile, incoming).seconds;
       }
       const value = costs[node] + losses.base + losses.signals + losses.stopSigns + losses.narrowUrban + losses.steepClimb + losses.switchbacks + turnLoss;
       if (value >= costs[target]) continue;
-      costs[target] = value; previous[target] = node;
+      costs[target] = value; previous[target] = node; previousEdge[target] = edge;
+      signalClusterCount[target] = cluster.state.count;
+      signalClusterDistanceM[target] = cluster.state.distanceM;
+      signalClusterTravelS[target] = cluster.state.travelS;
       heap.push(value + distance(graph.latE7[target] / 1e7, graph.lonE7[target] / 1e7, goalLat, goalLon) / speed, target);
     }
   }
-  if (!Number.isFinite(costs[goal])) return [];
-  const path = [goal];
-  for (let node = goal; node !== start;) { node = previous[node]; if (node < 0) return []; path.push(node); }
-  return path.reverse();
+  if (!Number.isFinite(costs[goal])) return { nodes: [], edges: [] };
+  const nodes = [goal], edges: number[] = [];
+  for (let node = goal; node !== start;) {
+    const edge = previousEdge[node]; node = previous[node];
+    if (node < 0 || edge < 0) return { nodes: [], edges: [] };
+    nodes.push(node); edges.push(edge);
+  }
+  return { nodes: nodes.reverse(), edges: edges.reverse() };
+}
+
+export function packedAStar(graph: PackedRoutingGraph, start: number, goal: number, profile: RouteProfile, options: { avoidFerries?: boolean; avoidFerriesSouthOf?: number } = {}) {
+  return packedAStarDetailed(graph, start, goal, profile, options).nodes;
 }

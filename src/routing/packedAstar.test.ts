@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_PROFILE } from '../types';
 import type { PackedRoutingGraph } from './binary';
-import { expectedRightTurnLoss, packedAStar, packedEdgeLosses, uncontrolledTurn } from './packedAstar';
+import { advanceSignalCluster, expectedRightTurnLoss, packedAStar, packedAStarDetailed, packedEdgeLosses, packedSignalStopProbability, uncontrolledTurn } from './packedAstar';
 
 const graph: PackedRoutingGraph = {
   nodeIds: new Float64Array([1, 2, 3, 4]),
@@ -31,7 +31,72 @@ describe('packed routing costs', () => {
     turnGraph.flags[1] = 1;
     expect(uncontrolledTurn(turnGraph, 0, 1, 1, DEFAULT_PROFILE).seconds).toBe(0);
   });
+  it('adds the left-turn slowdown at a signal', () => {
+    const turnGraph = {
+      ...graph,
+      flags: new Uint8Array([0, 1, 0, 0]),
+      edgeTo: new Uint32Array([1, 2]), edgeWayIds: new Float64Array([10, 20]),
+      highway: new Uint8Array([3, 3]), startBearing: new Uint8Array([0, 192]), endBearing: new Uint8Array([0, 192]),
+      edgeOffsets: new Uint32Array([0, 1, 2, 2, 2]),
+    };
+    expect(uncontrolledTurn(turnGraph, 0, 1, 1, DEFAULT_PROFILE)).toEqual({ direction: 'left', seconds: 4 });
+  });
+  it('adjusts signal probability for the road hierarchy', () => {
+    const signalGraph = {
+      ...graph,
+      flags: new Uint8Array([0, 1, 0, 0]),
+      edgeTo: new Uint32Array([1, 2, 3]), edgeWayIds: new Float64Array([10, 10, 20]),
+      highway: new Uint8Array([3, 3, 10]), edgeOffsets: new Uint32Array([0, 1, 3, 3, 3]),
+    };
+    expect(packedSignalStopProbability(signalGraph, 0, DEFAULT_PROFILE)).toBeCloseTo(0.35);
+    const sideRoadGraph = { ...signalGraph, highway: new Uint8Array([10, 10, 3]) };
+    expect(packedSignalStopProbability(sideRoadGraph, 0, DEFAULT_PROFILE)).toBeCloseTo(0.65);
+    const equalRoadGraph = { ...signalGraph, highway: new Uint8Array([3, 3, 3]) };
+    expect(packedSignalStopProbability(equalRoadGraph, 0, DEFAULT_PROFILE)).toBeCloseTo(0.5);
+  });
   it('uses the ascent per 100m coefficient', () => expect(packedEdgeLosses(graph, 0, 0, DEFAULT_PROFILE).steepClimb).toBeCloseTo(168));
+  it('uses configured speeds for grade2 and rougher unpaved surfaces', () => {
+    const surfaced = { ...graph, surface: new Uint8Array([6, 7, 0, 0]) };
+    expect(packedEdgeLosses(surfaced, 0, 0, DEFAULT_PROFILE).base).toBeCloseTo(225);
+    expect(packedEdgeLosses(surfaced, 0, 0, DEFAULT_PROFILE).steepClimb).toBeCloseTo(168 * 27 / 16);
+    expect(packedEdgeLosses(surfaced, 0, 1, DEFAULT_PROFILE).base).toBeCloseTo(378);
+  });
+  it('applies an urban road-class factor relative to cruise speed', () => {
+    const urbanGraph = { ...graph, urban: new Uint8Array([1, 1, 0, 0]) };
+    expect(packedEdgeLosses(urbanGraph, 0, 0, DEFAULT_PROFILE).base).toBeCloseTo(1000 / (27 * 0.94 / 3.6));
+    expect(packedEdgeLosses(urbanGraph, 0, 1, DEFAULT_PROFILE).base).toBeCloseTo(1050 / (27 * 0.92 / 3.6));
+  });
+  it('limits an explicitly bicycle-accessible sidewalk to 60% of cruise speed', () => {
+    const sidewalk = { ...graph, highway: new Uint8Array([18, 5, 3, 5]) };
+    expect(packedEdgeLosses(sidewalk, 0, 0, DEFAULT_PROFILE).base).toBeCloseTo(1000 / (27 * 0.6 / 3.6));
+  });
+  it('treats bicycle=dismount links as fixed 3 km/h walking connections', () => {
+    const dismount = { ...graph, highway: new Uint8Array([21, 5, 3, 5]) };
+    expect(packedEdgeLosses(dismount, 0, 0, DEFAULT_PROFILE).base).toBeCloseTo(1000 / (3 / 3.6));
+  });
+  it('treats sidewalks without explicit bicycle access as fixed 3 km/h walking connections', () => {
+    const walking = { ...graph, highway: new Uint8Array([22, 5, 3, 5]) };
+    expect(packedEdgeLosses(walking, 0, 0, DEFAULT_PROFILE).base).toBeCloseTo(1000 / (3 / 3.6));
+  });
+  it('treats a path with unknown surface as a fixed 3 km/h walking connection', () => {
+    const trail = { ...graph, highway: new Uint8Array([15, 5, 3, 5]) };
+    expect(packedEdgeLosses(trail, 0, 0, DEFAULT_PROFILE).base).toBeCloseTo(1000 / (3 / 3.6));
+    expect(packedEdgeLosses(trail, 0, 0, DEFAULT_PROFILE).steepClimb).toBeCloseTo(168 * 9);
+  });
+  it('clusters up to three nearby signals on the same road', () => {
+    const signalGraph = {
+      ...graph,
+      flags: new Uint8Array([0, 1, 1, 1]),
+      edgeTo: new Uint32Array([1, 2, 3]), edgeWayIds: new Float64Array([10, 10, 10]),
+      distanceDm: new Uint32Array([1000, 1000, 1000]), highway: new Uint8Array([3, 3, 3]),
+      startBearing: new Uint8Array(3), endBearing: new Uint8Array(3), edgeOffsets: new Uint32Array([0, 1, 2, 3, 3]),
+    };
+    let state = { count: 0, distanceM: 0, travelS: 0 };
+    const first = advanceSignalCluster(signalGraph, -1, 0, 0, 10, state); state = first.state;
+    const second = advanceSignalCluster(signalGraph, 0, 1, 1, 10, state); state = second.state;
+    const third = advanceSignalCluster(signalGraph, 1, 2, 2, 10, state);
+    expect([first.factor, second.factor, third.factor]).toEqual([1, 0.25, 0.25]);
+  });
   it('uses cumulative shape-profile ascent when available', () => {
     const profiled = { ...graph, edgeAscentDm: new Uint32Array([1200, 0, 0, 0]) };
     expect(packedEdgeLosses(profiled, 0, 0, DEFAULT_PROFILE).steepClimb).toBeCloseTo(288);
@@ -42,6 +107,17 @@ describe('packed routing costs', () => {
     expect(packedEdgeLosses(tunnelGraph, 0, 0, DEFAULT_PROFILE).steepClimb).toBe(0);
   });
   it('avoids the signal and steep edge', () => expect(packedAStar(graph, 0, 3, DEFAULT_PROFILE)).toEqual([0, 2, 3]));
+  it('preserves the selected edge when parallel ways share both nodes', () => {
+    const parallel = {
+      ...graph,
+      nodeIds: new Float64Array([1, 2]), latE7: new Int32Array([350000000, 350001000]), lonE7: new Int32Array([1350000000, 1350010000]),
+      elevationsDm: new Int16Array(2), flags: new Uint8Array(2),
+      edgeTo: new Uint32Array([1, 1]), edgeWayIds: new Float64Array([640499388, 41189093]), distanceDm: new Uint32Array([958, 281]),
+      highway: new Uint8Array([12, 1]), surface: new Uint8Array(2), tunnel: new Uint8Array(2), widthDm: new Int16Array([40, 40]), lanes: new Uint8Array([0, 2]),
+      startBearing: new Uint8Array(2), endBearing: new Uint8Array(2), hairpins: new Uint8Array(2), edgeOffsets: new Uint32Array([0, 2, 2]), ferryWayDistanceM: new Map(),
+    };
+    expect(packedAStarDetailed(parallel, 0, 1, DEFAULT_PROFILE)).toEqual({ nodes: [0, 1], edges: [1] });
+  });
   it('applies an OSM no-turn transition', () => {
     const profile = { ...DEFAULT_PROFILE, signalStopProbability: 0, signalPassSlowdownSeconds: 0, ascentLossSecondsPer100M: 0 };
     const restricted = { ...graph, turnRules: new Map([['2:10', { only: new Set<number>(), no: new Set([10]) }]]) };

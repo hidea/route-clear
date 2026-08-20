@@ -64,6 +64,7 @@ struct Edge {
     tunnel: bool,
     width_m: Option<f32>,
     lanes: Option<u8>,
+    urban: bool,
     start_bearing: u8,
     end_bearing: u8,
     hairpins: u8,
@@ -93,6 +94,8 @@ fn highway_code(value: &str) -> u8 {
         "footway" => 18,
         "pedestrian" => 19,
         "train" => 20,
+        "dismount" => 21,
+        "walk" => 22,
         _ => 0,
     }
 }
@@ -139,7 +142,7 @@ fn write_binary(path: &PathBuf, nodes: &[Node], edges: &[Edge]) -> Result<()> {
             .unwrap_or(-1);
         out.write_all(&width.to_le_bytes())?;
         out.write_all(&[
-            edge.lanes.unwrap_or(0),
+            edge.lanes.unwrap_or(0).min(127) | (u8::from(edge.urban) << 7),
             edge.start_bearing,
             edge.end_bearing,
             edge.hairpins,
@@ -176,6 +179,23 @@ fn write_shapes(path: &PathBuf, edges: &[Edge]) -> Result<()> {
 
 fn tag<'a>(way: &'a Way<'a>, key: &str) -> Option<&'a str> {
     way.tags().find_map(|(k, v)| (k == key).then_some(v))
+}
+
+fn effective_surface<'a>(surface: Option<&'a str>, tracktype: Option<&str>) -> Option<&'a str> {
+    surface.or(match tracktype {
+        Some("grade1") => Some("paved"),
+        Some("grade2") => Some("compacted"),
+        Some("grade3") => Some("unpaved"),
+        Some("grade4" | "grade5") => Some("ground"),
+        _ => None,
+    })
+}
+
+fn pedestrian_bicycle_allowed(value: Option<&str>) -> bool {
+    matches!(
+        value,
+        Some("yes" | "designated" | "permissive" | "dismount")
+    )
 }
 
 fn bicycle_way(way: &Way<'_>, overview: bool) -> bool {
@@ -249,7 +269,15 @@ fn extract_way(way: &Way<'_>, overview: bool) -> Option<RawWay> {
     if !bicycle_way(way, overview) {
         return None;
     }
-    let highway = tag(way, "highway").unwrap_or("ferry").to_owned();
+    let highway = if tag(way, "bicycle") == Some("dismount") {
+        "dismount".to_owned()
+    } else if matches!(tag(way, "highway"), Some("footway" | "pedestrian"))
+        && !pedestrian_bicycle_allowed(tag(way, "bicycle"))
+    {
+        "walk".to_owned()
+    } else {
+        tag(way, "highway").unwrap_or("ferry").to_owned()
+    };
     let oneway_tag = tag(way, "oneway:bicycle").or_else(|| tag(way, "oneway"));
     let reverse = oneway_tag == Some("-1");
     let oneway = reverse || matches!(oneway_tag, Some("yes" | "1" | "true"));
@@ -257,7 +285,7 @@ fn extract_way(way: &Way<'_>, overview: bool) -> Option<RawWay> {
         id: way.id(),
         refs: way.refs().collect(),
         highway,
-        surface: tag(way, "surface").map(str::to_owned),
+        surface: effective_surface(tag(way, "surface"), tag(way, "tracktype")).map(str::to_owned),
         tunnel: !matches!(tag(way, "tunnel"), None | Some("no")),
         width_m: parse_number(tag(way, "width")),
         lanes: parse_number(tag(way, "lanes")),
@@ -273,6 +301,45 @@ fn haversine(a: (f64, f64), b: (f64, f64)) -> f32 {
     let value = (dlat / 2.0).sin().powi(2)
         + a.0.to_radians().cos() * b.0.to_radians().cos() * (dlon / 2.0).sin().powi(2);
     (2.0 * radius * value.sqrt().atan2((1.0 - value).sqrt())) as f32
+}
+
+fn urban_nodes(nodes: &[Node]) -> Vec<bool> {
+    const CELL_M: f64 = 500.0;
+    const MIN_NODES: usize = 24;
+    let projected: Vec<(f64, f64)> = nodes
+        .iter()
+        .map(|node| (node.lon * 90_000.0, node.lat * 111_000.0))
+        .collect();
+    let mut cells: HashMap<(i32, i32), Vec<usize>> = HashMap::new();
+    for (index, &(x, y)) in projected.iter().enumerate() {
+        cells
+            .entry(((x / CELL_M).floor() as i32, (y / CELL_M).floor() as i32))
+            .or_default()
+            .push(index);
+    }
+    projected
+        .iter()
+        .map(|&(x, y)| {
+            let cell = ((x / CELL_M).floor() as i32, (y / CELL_M).floor() as i32);
+            let mut count = 0;
+            for dx in -1..=1 {
+                for dy in -1..=1 {
+                    if let Some(indices) = cells.get(&(cell.0 + dx, cell.1 + dy)) {
+                        for &index in indices {
+                            let (other_x, other_y) = projected[index];
+                            if (other_x - x).powi(2) + (other_y - y).powi(2) <= CELL_M.powi(2) {
+                                count += 1;
+                                if count >= MIN_NODES {
+                                    return true;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            false
+        })
+        .collect()
 }
 
 fn bearing(a: (f64, f64), b: (f64, f64)) -> f64 {
@@ -293,20 +360,22 @@ fn main() -> Result<()> {
     let reader = ElementReader::from_path(&args.input)
         .with_context(|| format!("open {}", args.input.display()))?;
     let mut ways = Vec::new();
-    let mut reference_counts: HashMap<i64, u16> = HashMap::new();
     reader
         .for_each(|element| {
             if let Element::Way(way) = element {
                 if let Some(raw) = extract_way(&way, args.overview) {
-                    for node_id in &raw.refs {
-                        let count = reference_counts.entry(*node_id).or_default();
-                        *count = count.saturating_add(1);
-                    }
                     ways.push(raw);
                 }
             }
         })
         .context("read ways")?;
+    let mut reference_counts: HashMap<i64, u16> = HashMap::new();
+    for way in &ways {
+        for node_id in &way.refs {
+            let count = reference_counts.entry(*node_id).or_default();
+            *count = count.saturating_add(1);
+        }
+    }
 
     eprintln!(
         "selected {} ways referencing {} nodes",
@@ -385,6 +454,7 @@ fn main() -> Result<()> {
             }
         })
         .collect();
+    let urban = urban_nodes(&nodes);
     let mut edges = Vec::new();
     for way in ways {
         let Some(&first_id) = way.refs.first() else {
@@ -436,6 +506,7 @@ fn main() -> Result<()> {
                     tunnel: way.tunnel,
                     width_m: way.width_m,
                     lanes: way.lanes,
+                    urban: urban[from as usize] || urban[to as usize],
                     start_bearing: encoded_bearing(if reversed {
                         end_bearing + 180.0
                     } else {
@@ -514,6 +585,7 @@ fn main() -> Result<()> {
                 tunnel: false,
                 width_m: None,
                 lanes: None,
+                urban: false,
                 start_bearing: encoded_bearing(if reversed {
                     direction + 180.0
                 } else {
@@ -556,4 +628,58 @@ fn main() -> Result<()> {
         )?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Node, effective_surface, pedestrian_bicycle_allowed, urban_nodes};
+
+    #[test]
+    fn accepts_explicit_bicycle_and_dismount_pedestrian_links() {
+        assert!(pedestrian_bicycle_allowed(Some("designated")));
+        assert!(pedestrian_bicycle_allowed(Some("dismount")));
+        assert!(!pedestrian_bicycle_allowed(None));
+        assert!(!pedestrian_bicycle_allowed(Some("no")));
+    }
+
+    #[test]
+    fn explicit_surface_takes_precedence_over_tracktype() {
+        assert_eq!(
+            effective_surface(Some("asphalt"), Some("grade5")),
+            Some("asphalt")
+        );
+    }
+
+    #[test]
+    fn infers_surface_from_tracktype() {
+        assert_eq!(effective_surface(None, Some("grade1")), Some("paved"));
+        assert_eq!(effective_surface(None, Some("grade2")), Some("compacted"));
+        assert_eq!(effective_surface(None, Some("grade3")), Some("unpaved"));
+        assert_eq!(effective_surface(None, Some("grade4")), Some("ground"));
+        assert_eq!(effective_surface(None, Some("grade5")), Some("ground"));
+        assert_eq!(effective_surface(None, None), None);
+    }
+
+    #[test]
+    fn detects_dense_road_nodes_as_urban() {
+        let mut nodes: Vec<Node> = (0..24)
+            .map(|index| Node {
+                id: index,
+                lat: 35.0 + (index as f64 % 6.0) * 0.0001,
+                lon: 135.0 + (index as f64 / 6.0).floor() * 0.0001,
+                signal: false,
+                stop: false,
+            })
+            .collect();
+        nodes.push(Node {
+            id: 24,
+            lat: 36.0,
+            lon: 136.0,
+            signal: false,
+            stop: false,
+        });
+        let urban = urban_nodes(&nodes);
+        assert!(urban[0]);
+        assert!(!urban[24]);
+    }
 }

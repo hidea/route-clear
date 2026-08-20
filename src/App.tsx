@@ -9,23 +9,26 @@ const formatKm = (meters: number) => `${(meters / 1000).toLocaleString('ja-JP', 
 const formatDuration = (seconds: number) => `${Math.floor(seconds / 3600)}時間${Math.round((seconds % 3600) / 60)}分`;
 const loadProfile = (): RouteProfile => {
   try {
-    const saved = JSON.parse(localStorage.getItem('route-clear-profile-v2') ?? '{}') as Partial<RouteProfile>;
-    return { ...DEFAULT_PROFILE, ...saved };
+    const saved = JSON.parse(localStorage.getItem('route-clear-profile-v2') ?? '{}') as Partial<RouteProfile> & { uncontrolledLeftTurnLossSeconds?: number };
+    const leftTurnSlowdownLossSeconds = saved.leftTurnSlowdownLossSeconds ?? saved.uncontrolledLeftTurnLossSeconds ?? DEFAULT_PROFILE.leftTurnSlowdownLossSeconds;
+    return { ...DEFAULT_PROFILE, ...saved, leftTurnSlowdownLossSeconds };
   } catch { return DEFAULT_PROFILE; }
 };
 
 const controls: Array<{ key: keyof RouteProfile; label: string; unit: string; min: number; max: number; step: number }> = [
-  { key: 'signalStopProbability', label: '信号停止確率', unit: '', min: 0, max: 1, step: 0.01 },
+  { key: 'signalStopProbability', label: '信号停止確率（同等道路）', unit: '', min: 0, max: 1, step: 0.01 },
   { key: 'signalAverageWaitSeconds', label: '停止時の平均待ち', unit: '秒', min: 0, max: 300, step: 1 },
   { key: 'signalDecelAccelLossSeconds', label: '信号の減速・再加速', unit: '秒/回', min: 0, max: 120, step: 1 },
   { key: 'signalPassSlowdownSeconds', label: '青通過時の減速', unit: '秒/回', min: 0, max: 60, step: 1 },
+  { key: 'grade2SpeedKmh', label: '未舗装 grade2 の速度', unit: 'km/h', min: 3, max: 40, step: 0.5 },
+  { key: 'grade3OrWorseSpeedKmh', label: '未舗装 grade3以下の速度', unit: 'km/h', min: 3, max: 40, step: 0.5 },
   { key: 'rightTurnArriveGreenProbability', label: '右折時・青到着確率', unit: '', min: 0, max: 1, step: 0.01 },
   { key: 'rightTurnTwoStageLossSeconds', label: '青到着・二段階右折ロス', unit: '秒/回', min: 0, max: 300, step: 1 },
   { key: 'rightTurnCrosswalkSuccessProbability', label: '赤到着・横断成功確率', unit: '', min: 0, max: 1, step: 0.01 },
   { key: 'rightTurnCrosswalkSuccessLossSeconds', label: '赤到着・横断成功ロス', unit: '秒/回', min: 0, max: 300, step: 1 },
   { key: 'rightTurnCrosswalkMissLossSeconds', label: '赤到着・横断失敗ロス', unit: '秒/回', min: 0, max: 300, step: 1 },
   { key: 'uncontrolledRightTurnLossSeconds', label: '無信号・一時停止なしの右折', unit: '秒/回', min: 0, max: 120, step: 1 },
-  { key: 'uncontrolledLeftTurnLossSeconds', label: '無信号・一時停止なしの左折', unit: '秒/回', min: 0, max: 120, step: 1 },
+  { key: 'leftTurnSlowdownLossSeconds', label: '左折減速（信号ありを含む）', unit: '秒/回', min: 0, max: 120, step: 1 },
   { key: 'stopSignLossSeconds', label: '一時停止ロス', unit: '秒/回', min: 0, max: 120, step: 1 },
   { key: 'narrowUrbanLossSecondsPerKm', label: '狭い市街地', unit: '秒/km', min: 0, max: 600, step: 5 },
   { key: 'ascentLossSecondsPer100M', label: '上り（獲得標高100m）', unit: '秒/100m up', min: 0, max: 3600, step: 10 },
@@ -164,34 +167,42 @@ export function App() {
               {routes.map((route, index) => <button key={route.id} role="tab" aria-selected={selected === route.id} onClick={() => setSelected(route.id)}><small>ROUTE {index + 1}</small><b>{route.name}</b></button>)}
             </div>
             {selectedRoute && <div className="result-body">
-              <div className="headline-stat"><span>自転車走行距離</span><strong>{formatKm(selectedRoute.stats.cyclingDistanceM)}</strong><em>{formatDuration(selectedRoute.stats.durationS)}</em></div>
-              <dl className="metrics">
-                <div><dt>総移動距離</dt><dd>{formatKm(selectedRoute.stats.distanceM)}</dd></div>
-                <div><dt>フェリー</dt><dd>{formatKm(selectedRoute.stats.ferryDistanceM)}</dd></div>
-                <div><dt>新幹線</dt><dd>{formatKm(selectedRoute.stats.trainDistanceM)}</dd></div>
+              <dl className="summary-metrics">
+                <div><dt>自転車距離</dt><dd>{formatKm(selectedRoute.stats.cyclingDistanceM)}</dd></div>
                 <div><dt>獲得標高</dt><dd>{Math.round(selectedRoute.stats.ascentM).toLocaleString()} m</dd></div>
-                <div><dt>推定ロス</dt><dd>{formatDuration(selectedRoute.stats.lossS)}</dd></div>
-                <div><dt>信号</dt><dd>{selectedRoute.stats.signals}</dd></div>
-                <div><dt>信号右折</dt><dd>{selectedRoute.stats.signalRightTurns}</dd></div>
-                <div><dt>無信号右折</dt><dd>{selectedRoute.stats.uncontrolledRightTurns}</dd></div>
-                <div><dt>無信号左折</dt><dd>{selectedRoute.stats.uncontrolledLeftTurns}</dd></div>
-                <div><dt>一時停止</dt><dd>{selectedRoute.stats.stopSigns}</dd></div>
-                <div><dt>上り区間</dt><dd>{formatKm(selectedRoute.stats.steepClimbM)}</dd></div>
-                <div><dt>狭路</dt><dd>{formatKm(selectedRoute.stats.narrowUrbanM)}</dd></div>
-                <div><dt>九十九折り下り</dt><dd>{formatKm(selectedRoute.stats.switchbackDescentM)}</dd></div>
+                <div><dt>時間</dt><dd>{formatDuration(selectedRoute.stats.durationS)}</dd></div>
+                <div><dt>総距離</dt><dd>{formatKm(selectedRoute.stats.distanceM)}</dd></div>
+                <div><dt>ロス</dt><dd>{formatDuration(selectedRoute.stats.lossS)}</dd></div>
               </dl>
-              <dl className="loss-metrics">
-                <div><dt>信号ロス</dt><dd>{formatDuration(selectedRoute.stats.losses.signals ?? 0)}</dd></div>
-                <div><dt>右折ロス</dt><dd>{formatDuration(selectedRoute.stats.losses.rightTurns ?? 0)}</dd></div>
-                <div><dt>無信号右左折ロス</dt><dd>{formatDuration(selectedRoute.stats.losses.uncontrolledTurns ?? 0)}</dd></div>
-                <div><dt>一時停止ロス</dt><dd>{formatDuration(selectedRoute.stats.losses.stopSigns ?? 0)}</dd></div>
-                <div><dt>狭路ロス</dt><dd>{formatDuration(selectedRoute.stats.losses.narrowUrban ?? 0)}</dd></div>
-                <div><dt>上りロス</dt><dd>{formatDuration(selectedRoute.stats.losses.steepClimb ?? 0)}</dd></div>
-                <div><dt>九十九折りロス</dt><dd>{formatDuration(selectedRoute.stats.losses.switchbacks ?? 0)}</dd></div>
-                <div><dt>フェリーロス</dt><dd>{formatDuration(selectedRoute.stats.losses.ferries ?? 0)}</dd></div>
-                <div><dt>新幹線乗換ロス</dt><dd>{formatDuration(selectedRoute.stats.losses.shinkansen ?? 0)}</dd></div>
-              </dl>
-              <button className="download-button" onClick={() => downloadGpx(selectedRoute, points)}>GPXをダウンロード</button>
+              <details className="route-details">
+                <summary><span className="details-open-label">詳細を表示</span><span className="details-close-label">詳細を閉じる</span></summary>
+                <div className="details-content">
+                  <dl className="metrics">
+                    <div><dt>フェリー</dt><dd>{formatKm(selectedRoute.stats.ferryDistanceM)}</dd></div>
+                    <div><dt>新幹線</dt><dd>{formatKm(selectedRoute.stats.trainDistanceM)}</dd></div>
+                    <div><dt>信号</dt><dd>{selectedRoute.stats.signals}</dd></div>
+                    <div><dt>信号右折</dt><dd>{selectedRoute.stats.signalRightTurns}</dd></div>
+                    <div><dt>無信号右折</dt><dd>{selectedRoute.stats.uncontrolledRightTurns}</dd></div>
+                    <div><dt>左折</dt><dd>{selectedRoute.stats.uncontrolledLeftTurns}</dd></div>
+                    <div><dt>一時停止</dt><dd>{selectedRoute.stats.stopSigns}</dd></div>
+                    <div><dt>上り区間</dt><dd>{formatKm(selectedRoute.stats.steepClimbM)}</dd></div>
+                    <div><dt>狭路</dt><dd>{formatKm(selectedRoute.stats.narrowUrbanM)}</dd></div>
+                    <div><dt>九十九折り下り</dt><dd>{formatKm(selectedRoute.stats.switchbackDescentM)}</dd></div>
+                  </dl>
+                  <dl className="loss-metrics">
+                    <div><dt>信号ロス</dt><dd>{formatDuration(selectedRoute.stats.losses.signals ?? 0)}</dd></div>
+                    <div><dt>右折ロス</dt><dd>{formatDuration(selectedRoute.stats.losses.rightTurns ?? 0)}</dd></div>
+                    <div><dt>無信号右左折ロス</dt><dd>{formatDuration(selectedRoute.stats.losses.uncontrolledTurns ?? 0)}</dd></div>
+                    <div><dt>一時停止ロス</dt><dd>{formatDuration(selectedRoute.stats.losses.stopSigns ?? 0)}</dd></div>
+                    <div><dt>狭路ロス</dt><dd>{formatDuration(selectedRoute.stats.losses.narrowUrban ?? 0)}</dd></div>
+                    <div><dt>上りロス</dt><dd>{formatDuration(selectedRoute.stats.losses.steepClimb ?? 0)}</dd></div>
+                    <div><dt>九十九折りロス</dt><dd>{formatDuration(selectedRoute.stats.losses.switchbacks ?? 0)}</dd></div>
+                    <div><dt>フェリーロス</dt><dd>{formatDuration(selectedRoute.stats.losses.ferries ?? 0)}</dd></div>
+                    <div><dt>新幹線乗換ロス</dt><dd>{formatDuration(selectedRoute.stats.losses.shinkansen ?? 0)}</dd></div>
+                  </dl>
+                  <button className="download-button" onClick={() => downloadGpx(selectedRoute, points)}>GPXをダウンロード</button>
+                </div>
+              </details>
             </div>}
           </div>}
         </section>

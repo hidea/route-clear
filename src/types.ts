@@ -6,13 +6,15 @@ export type RouteProfile = {
   signalAverageWaitSeconds: number;
   signalDecelAccelLossSeconds: number;
   signalPassSlowdownSeconds: number;
+  grade2SpeedKmh: number;
+  grade3OrWorseSpeedKmh: number;
   rightTurnArriveGreenProbability: number;
   rightTurnTwoStageLossSeconds: number;
   rightTurnCrosswalkSuccessProbability: number;
   rightTurnCrosswalkSuccessLossSeconds: number;
   rightTurnCrosswalkMissLossSeconds: number;
   uncontrolledRightTurnLossSeconds: number;
-  uncontrolledLeftTurnLossSeconds: number;
+  leftTurnSlowdownLossSeconds: number;
   stopSignLossSeconds: number;
   narrowUrbanLossSecondsPerKm: number;
   ascentLossSecondsPer100M: number;
@@ -69,13 +71,15 @@ export const DEFAULT_PROFILE: RouteProfile = {
   signalAverageWaitSeconds: 30,
   signalDecelAccelLossSeconds: 10,
   signalPassSlowdownSeconds: 2,
+  grade2SpeedKmh: 16,
+  grade3OrWorseSpeedKmh: 10,
   rightTurnArriveGreenProbability: 0.5,
   rightTurnTwoStageLossSeconds: 22,
   rightTurnCrosswalkSuccessProbability: 0.9,
   rightTurnCrosswalkSuccessLossSeconds: 6,
   rightTurnCrosswalkMissLossSeconds: 35,
   uncontrolledRightTurnLossSeconds: 6,
-  uncontrolledLeftTurnLossSeconds: 4,
+  leftTurnSlowdownLossSeconds: 4,
   stopSignLossSeconds: 9,
   narrowUrbanLossSecondsPerKm: 75,
   ascentLossSecondsPer100M: 240,
