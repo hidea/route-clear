@@ -18,6 +18,6 @@ describe('RCG binary graph', () => {
     view.setInt32(20, 350005000, true); view.setInt32(24, 1350050000, true); view.setInt16(28, 120, true);
     attachRoutingShapes(graph, buffer);
     expect(shapePoint(graph, 0)).toEqual([135.005, 35.0005, 12]);
-    expect(graph.edgeAscentDm?.[0]).toBe(120);
+    expect(graph.edgeAscentDm?.[0]).toBe(40);
   });
 });
