@@ -35,8 +35,8 @@ export function MapView({ points, routes, selectedRouteId, onMapPoint }: Props) 
     map.on('click', (event) => callbackRef.current({ lat: event.lngLat.lat, lon: event.lngLat.lng }));
     map.on('load', () => {
       map.addSource('routes', { type: 'geojson', data: emptyCollection() });
-      map.addLayer({ id: 'routes-shadow', type: 'line', source: 'routes', paint: { 'line-color': '#102019', 'line-width': 8, 'line-opacity': 0.25 } });
-      map.addLayer({ id: 'routes', type: 'line', source: 'routes', paint: { 'line-color': ['case', ['get', 'selected'], '#f26b38', '#7c9487'], 'line-width': ['case', ['get', 'selected'], 5, 3], 'line-opacity': ['case', ['get', 'selected'], 1, 0.65] } });
+      map.addLayer({ id: 'routes-shadow', type: 'line', source: 'routes', paint: { 'line-color': '#0c4466', 'line-width': 8, 'line-opacity': 0.25 } });
+      map.addLayer({ id: 'routes', type: 'line', source: 'routes', paint: { 'line-color': ['case', ['get', 'selected'], '#0d849d', '#013aa2'], 'line-width': ['case', ['get', 'selected'], 5, 3], 'line-opacity': ['case', ['get', 'selected'], 1, 0.55] } });
       setReady(true);
     });
     mapRef.current = map;

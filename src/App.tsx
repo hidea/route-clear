@@ -110,18 +110,18 @@ export function App() {
       <section className="workspace">
         <aside className="control-panel" aria-label="ルート条件">
           <div className="panel-intro">
-            <p className="kicker">止まらないためのルート</p>
-            <h2>ロスを減らして、遠くへ。</h2>
-            <p>信号、狭路、急坂、九十九折りを秒に換算し、実効時間で比較します。</p>
+            <p className="kicker">ストレスフリーなルート</p>
+            <p>交差点、狭路、坂などのロスを加味し、実効時間でルートを探索します。</p>
           </div>
 
           <form onSubmit={(event) => { event.preventDefault(); search(); }}>
             <fieldset>
               <legend>地点</legend>
-              <div className="point-row"><span className="point-dot start">S</span><div><b>START</b><span>{points[0] ? `${points[0].lat.toFixed(4)}, ${points[0].lon.toFixed(4)}` : '地図で指定'}</span></div></div>
-              <div className="point-line" />
-              {points.slice(1, -1).map((point, index) => <div className="point-row" key={`${point.lat}:${point.lon}`}><span className="point-dot">{index + 1}</span><div><b>VIA {index + 1}</b><span>{point.lat.toFixed(4)}, {point.lon.toFixed(4)}</span></div></div>)}
-              <div className="point-row"><span className="point-dot goal">G</span><div><b>GOAL</b><span>{points[1] ? `${points.at(-1)!.lat.toFixed(4)}, ${points.at(-1)!.lon.toFixed(4)}` : '地図で指定'}</span></div></div>
+              <div className="point-list">
+                <div className="point-row"><span className="point-dot start">S</span><div className="point-copy"><b>START</b><span>{points[0] ? `${points[0].lat.toFixed(4)}, ${points[0].lon.toFixed(4)}` : '地図で指定'}</span></div></div>
+                {points.slice(1, -1).map((point, index) => <div className="point-row" key={`${point.lat}:${point.lon}`}><span className="point-dot">{index + 1}</span><div className="point-copy"><b>VIA {index + 1}</b><span>{point.lat.toFixed(4)}, {point.lon.toFixed(4)}</span></div></div>)}
+                <div className="point-row"><span className="point-dot goal">G</span><div className="point-copy"><b>GOAL</b><span>{points[1] ? `${points.at(-1)!.lat.toFixed(4)}, ${points.at(-1)!.lon.toFixed(4)}` : '地図で指定'}</span></div></div>
+              </div>
               <button className="text-button" type="button" aria-pressed={addingVia} onClick={() => {
                 setAddingVia((value) => {
                   setStatus(value ? '経由地点の追加を終了しました' : '地図を連続クリックして経由地点を追加できます');
@@ -136,21 +136,24 @@ export function App() {
               <label className="number-row" htmlFor="cruise-speed"><span>基準巡航速度</span><span className="number-control"><input id="cruise-speed" name="cruiseSpeedKmh" type="number" min="5" max="60" step="0.1" required value={profile.cruiseSpeedKmh} onChange={(e) => setProfile({ ...profile, cruiseSpeedKmh: Number(e.target.value) })} /><span>km/h</span></span></label>
             </fieldset>
 
-            <fieldset>
-              <legend>ロス係数</legend>
-              <p className="field-help">ルートへ加算する実時間を直接指定します。</p>
-              <div className="number-list">
-                {controls.map((control) => (
-                  <label key={control.key} htmlFor={control.key} className="number-row">
-                    <span>{control.label}</span>
-                    <span className="number-control"><input id={control.key} name={control.key} type="number" min={control.min} max={control.max} step={control.step} required value={profile[control.key]} onChange={(e) => setProfile({ ...profile, [control.key]: Number(e.target.value) })} /><span>{control.unit}</span></span>
-                  </label>
-                ))}
-              </div>
-              <button className="text-button" type="button" onClick={() => setProfile({ ...DEFAULT_PROFILE })}>係数をデフォルト設定に戻す</button>
-            </fieldset>
+            <details className="loss-settings">
+              <summary>ロス係数</summary>
+              <fieldset>
+                <legend className="visually-hidden">ロス係数</legend>
+                <p className="field-help">ルートへ加算する実時間を直接指定します。</p>
+                <div className="number-list">
+                  {controls.map((control) => (
+                    <label key={control.key} htmlFor={control.key} className="number-row">
+                      <span>{control.label}</span>
+                      <span className="number-control"><input id={control.key} name={control.key} type="number" min={control.min} max={control.max} step={control.step} required value={profile[control.key]} onChange={(e) => setProfile({ ...profile, [control.key]: Number(e.target.value) })} /><span>{control.unit}</span></span>
+                    </label>
+                  ))}
+                </div>
+                <button className="text-button" type="button" onClick={() => setProfile({ ...DEFAULT_PROFILE })}>係数をデフォルト設定に戻す</button>
+              </fieldset>
+            </details>
 
-            <button className="primary-button" type="submit" disabled={running || points.length < 2}>{running ? '探索中…' : 'betterなルートを探索'}</button>
+            <button className="primary-button" type="submit" disabled={running || points.length < 2}>{running ? '探索中…' : 'クリアなルートを探索'}</button>
           </form>
 
           <div className="status" aria-live="polite">
