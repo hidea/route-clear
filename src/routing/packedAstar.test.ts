@@ -83,6 +83,11 @@ describe('packed routing costs', () => {
     expect(packedEdgeLosses(trail, 0, 0, DEFAULT_PROFILE).base).toBeCloseTo(1000 / (3 / 3.6));
     expect(packedEdgeLosses(trail, 0, 0, DEFAULT_PROFILE).steepClimb).toBeCloseTo(168 * 9);
   });
+  it('treats a track with unknown surface as grade3 or worse', () => {
+    const track = { ...graph, highway: new Uint8Array([14, 5, 3, 5]) };
+    expect(packedEdgeLosses(track, 0, 0, DEFAULT_PROFILE).base).toBeCloseTo(1000 / (10 / 3.6));
+    expect(packedEdgeLosses(track, 0, 0, DEFAULT_PROFILE).steepClimb).toBeCloseTo(168 * 27 / 10);
+  });
   it('clusters up to three nearby signals on the same road', () => {
     const signalGraph = {
       ...graph,

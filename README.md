@@ -42,6 +42,7 @@ npx firebase-tools deploy --only hosting
 - 半径500m内の道路判断ノードが24個以上の区間を市街地と推定し、道路クラス別の相対速度を適用
 - `footway`と`pedestrian`は収録し、自転車通行が明示された歩道は基準巡航速度の60%、それ以外と`bicycle=dismount`は押し歩き3km/hで評価（`bicycle=no/private`は除外）
 - `highway=path`で`surface`・`tracktype`とも不明な道は、走行可能な路面と仮定せず押し歩き3km/hで評価
+- `highway=track`で`surface`・`tracktype`とも不明な道は、grade3以下と推定して荒れた未舗装路の設定速度で評価
 - OSMのトンネル区間では地表DEMが山体を拾うため、トンネル固有の標高がない限り上りを加算しない
 - フェリー速度・乗降ロス、新幹線所要時間・輪行乗換ロスの数値調整
 - フェリー1航路の距離上限（既定80km）。臼杵→八幡浜級を残し、高松→神戸や志布志→大阪を除外

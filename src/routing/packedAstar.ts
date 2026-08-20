@@ -67,8 +67,8 @@ export function packedEdgeLosses(graph: PackedRoutingGraph, from: number, edge: 
   const urbanRoadSpeedKmh = profile.cruiseSpeedKmh * pedestrianFactor * (graph.urban?.[edge] ? urbanSpeedFactor(graph.highway[edge]) : 1);
   const roadSpeedKmh = graph.highway[edge] === 21 || graph.highway[edge] === 22 || (graph.highway[edge] === 15 && graph.surface[edge] === 0)
     ? 3
-    : graph.surface[edge] >= 7
-    ? Math.min(urbanRoadSpeedKmh, profile.grade3OrWorseSpeedKmh)
+    : graph.surface[edge] >= 7 || (graph.highway[edge] === 14 && graph.surface[edge] === 0)
+      ? Math.min(urbanRoadSpeedKmh, profile.grade3OrWorseSpeedKmh)
     : graph.surface[edge] >= 5
       ? Math.min(urbanRoadSpeedKmh, profile.grade2SpeedKmh)
       : urbanRoadSpeedKmh;

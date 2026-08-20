@@ -210,6 +210,7 @@ T_edge = 区間距離 / 予測速度
 - 半径500m内に道路判断ノードが24個以上ある地点を市街地と推定する。市街地の速度は固定値ではなく基準巡航速度への倍率とし、trunk 0.96、primary 0.94、secondary 0.92、tertiary 0.88、unclassified/road 0.78、residential 0.74、living_street 0.65、service 0.56を既定値とする。
 - `footway`と`pedestrian`は収録する。`bicycle=yes/designated/permissive`が明示された歩道は安全確認と歩行者優先を考慮して基準巡航速度の60%で評価し、通行可否が未指定の歩道と`bicycle=dismount`は押し歩き区間として3km/hで評価する。`bicycle=no/private`は収録しない。
 - `highway=path`で`surface`と`tracktype`がともに不明な区間は、自転車で走行可能な路面と推定せず、押し歩き区間として3km/hで評価する。舗装路面が明示された`path`にはこの補正を適用しない。
+- `highway=track`で`surface`と`tracktype`がともに不明な区間は、舗装路と推定せずgrade3以下として扱い、荒れた未舗装路の設定速度を適用する。
 
 ### 7.4 信号直進・左折
 

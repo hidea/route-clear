@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { downloadGpx } from './gpx';
 import { DEFAULT_PROFILE, type Coordinate, type RouteCandidate, type RouteProfile, type WorkerResponse } from './types';
 
@@ -48,10 +48,13 @@ export function App() {
   const [status, setStatus] = useState('地図を連続クリックして始点、経由地点、終点を指定できます');
   const [progress, setProgress] = useState(0);
   const [running, setRunning] = useState(false);
-  const [addingVia, setAddingVia] = useState(false);
+  const [insertAt, setInsertAt] = useState<number>();
+  const [confirmMessage, setConfirmMessage] = useState('');
   const mapSequenceStartedRef = useRef(false);
   const workerRef = useRef<Worker | undefined>(undefined);
   const requestRef = useRef('');
+  const confirmDialogRef = useRef<HTMLDialogElement | null>(null);
+  const confirmedActionRef = useRef<(() => void) | undefined>(undefined);
 
   useEffect(() => {
     const worker = new Worker(new URL('./route.worker.ts', import.meta.url), { type: 'module' });
@@ -74,10 +77,15 @@ export function App() {
   const selectedRoute = useMemo(() => routes.find((route) => route.id === selected), [routes, selected]);
 
   const setMapPoint = (point: Coordinate) => {
+    if (running) {
+      setStatus('探索中です。完了後に地点を追加してください');
+      return;
+    }
     setRoutes([]); setSelected(undefined);
-    if (addingVia && points.length >= 2) {
-      setPoints((current) => [...current.slice(0, -1), point, current.at(-1)!]);
-      setStatus(`経由地点${points.length - 1}を追加しました。続けて地図をクリックできます`);
+    if (insertAt !== undefined && points.length >= 2) {
+      setPoints((current) => [...current.slice(0, insertAt), point, ...current.slice(insertAt)]);
+      setStatus(`区間内に経由地点を追加しました`);
+      setInsertAt(undefined);
       return;
     }
     if (!mapSequenceStartedRef.current) {
@@ -92,11 +100,27 @@ export function App() {
       : `経由地点${points.length - 1}と新しい終点を指定しました`);
   };
 
+  const removePoint = (index: number) => {
+    const next = points.filter((_, pointIndex) => pointIndex !== index);
+    setPoints(next); setRoutes([]); setSelected(undefined); setInsertAt(undefined);
+    mapSequenceStartedRef.current = next.length > 0;
+    setStatus(next.length >= 2 ? '地点を削除しました。ルートを再探索してください' : '地点を削除しました。地図で不足している地点を指定してください');
+  };
+
+  const replacePoints = (next: Coordinate[], message: string) => {
+    requestRef.current = ''; setRunning(false); setProgress(0); setRoutes([]); setSelected(undefined); setInsertAt(undefined); setPoints(next);
+    mapSequenceStartedRef.current = false; setStatus(message);
+  };
+
+  const confirmAction = (message: string, action: () => void) => {
+    setConfirmMessage(message); confirmedActionRef.current = action; confirmDialogRef.current?.showModal();
+  };
+
   const search = () => {
     if (points.length < 2 || !workerRef.current) { setStatus('始点と終点を指定してください'); return; }
     const id = crypto.randomUUID();
     requestRef.current = id; setRunning(true); setProgress(0.04); setStatus('探索を開始します');
-    mapSequenceStartedRef.current = false;
+    mapSequenceStartedRef.current = true;
     workerRef.current.postMessage({ type: 'route', id, points, profile, alternatives: 1 });
   };
 
@@ -118,17 +142,38 @@ export function App() {
             <fieldset>
               <legend>地点</legend>
               <div className="point-list">
-                <div className="point-row"><span className="point-dot start">S</span><div className="point-copy"><b>START</b><span>{points[0] ? `${points[0].lat.toFixed(4)}, ${points[0].lon.toFixed(4)}` : '地図で指定'}</span></div></div>
-                {points.slice(1, -1).map((point, index) => <div className="point-row" key={`${point.lat}:${point.lon}`}><span className="point-dot">{index + 1}</span><div className="point-copy"><b>VIA {index + 1}</b><span>{point.lat.toFixed(4)}, {point.lon.toFixed(4)}</span></div></div>)}
-                <div className="point-row"><span className="point-dot goal">G</span><div className="point-copy"><b>GOAL</b><span>{points[1] ? `${points.at(-1)!.lat.toFixed(4)}, ${points.at(-1)!.lon.toFixed(4)}` : '地図で指定'}</span></div></div>
+                {points.map((point, index) => {
+                  const start = index === 0;
+                  const goal = points.length > 1 && index === points.length - 1;
+                  const label = start ? 'START' : goal ? 'GOAL' : `VIA ${index}`;
+                  const marker = start ? 'S' : goal ? 'G' : index;
+                  return <Fragment key={`${point.lat}:${point.lon}:${index}`}>
+                    <div className="point-row">
+                      <span className={`point-dot${start ? ' start' : goal ? ' goal' : ''}`}>{marker}</span>
+                      <div className="point-copy"><b>{label}</b><span>{point.lat.toFixed(4)}, {point.lon.toFixed(4)}</span></div>
+                      <button className="point-delete" type="button" onClick={() => removePoint(index)} aria-label={`${label}を削除`}>削除</button>
+                    </div>
+                    {index < points.length - 1 && <button
+                      className="point-insert"
+                      type="button"
+                      aria-pressed={insertAt === index + 1}
+                      aria-label={`${label}の次に経由地点を追加`}
+                      onClick={() => {
+                        const next = insertAt === index + 1 ? undefined : index + 1;
+                        setInsertAt(next);
+                        setStatus(next === undefined ? '経由地点の追加を終了しました' : '選択した区間に追加する地点を地図でクリックしてください');
+                      }}
+                    >＋</button>}
+                  </Fragment>;
+                })}
+                {points.length === 0 && <div className="point-row point-placeholder"><span className="point-dot start">S</span><div className="point-copy"><b>START</b><span>地図で指定</span></div></div>}
+                {points.length < 2 && <div className="point-row point-placeholder"><span className="point-dot goal">G</span><div className="point-copy"><b>GOAL</b><span>地図で指定</span></div></div>}
               </div>
-              <button className="text-button" type="button" aria-pressed={addingVia} onClick={() => {
-                setAddingVia((value) => {
-                  setStatus(value ? '経由地点の追加を終了しました' : '地図を連続クリックして経由地点を追加できます');
-                  return !value;
-                });
-              }}>{addingVia ? '経由地点の追加を終了' : '経由地点を追加'}</button>
-              <button className="text-button" type="button" onClick={() => { setPoints([SATA, SOYA]); setRoutes([]); setAddingVia(false); mapSequenceStartedRef.current = false; }}>佐多岬 → 宗谷岬に戻す</button>
+              <p className="point-help">地点間の＋を押してから地図をクリックすると、その区間へ追加できます。</p>
+              <div className="point-actions">
+                <button className="text-button danger" type="button" onClick={() => confirmAction('すべての地点と探索結果をクリアしますか？', () => replacePoints([], '地点をクリアしました。地図で始点を指定してください'))}>クリア</button>
+                <button className="text-button" type="button" onClick={() => confirmAction('現在の地点と探索結果を、佐多岬 → 宗谷岬へ置き換えますか？', () => replacePoints([SATA, SOYA], '佐多岬 → 宗谷岬へ戻しました'))}>佐多岬 → 宗谷岬に戻す</button>
+              </div>
             </fieldset>
 
             <fieldset>
@@ -210,6 +255,19 @@ export function App() {
           </div>}
         </section>
       </section>
+      <dialog className="confirm-dialog" ref={confirmDialogRef} aria-labelledby="confirm-title" onClose={() => {
+        if (confirmDialogRef.current?.returnValue === 'confirm') confirmedActionRef.current?.();
+        confirmedActionRef.current = undefined;
+      }}>
+        <form method="dialog">
+          <h2 id="confirm-title">地点を変更しますか？</h2>
+          <p>{confirmMessage}</p>
+          <div className="confirm-actions">
+            <button value="cancel">キャンセル</button>
+            <button className="confirm-primary" value="confirm">実行する</button>
+          </div>
+        </form>
+      </dialog>
     </main>
   );
 }
