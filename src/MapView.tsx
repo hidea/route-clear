@@ -8,17 +8,21 @@ type Props = {
   routes: RouteCandidate[];
   selectedRouteId?: string;
   searchedLocation?: GeocodingResult;
+  pointsDraggable?: boolean;
   onMapPoint: (point: Coordinate) => void;
+  onMovePoint: (index: number, point: Coordinate) => void;
 };
 
 const emptyCollection = (): GeoJSON.FeatureCollection => ({ type: 'FeatureCollection', features: [] });
 
-export function MapView({ points, routes, selectedRouteId, searchedLocation, onMapPoint }: Props) {
+export function MapView({ points, routes, selectedRouteId, searchedLocation, pointsDraggable = true, onMapPoint, onMovePoint }: Props) {
   const container = useRef<HTMLDivElement>(null);
   const mapRef = useRef<MapLibreMap | undefined>(undefined);
   const [ready, setReady] = useState(false);
   const callbackRef = useRef(onMapPoint);
+  const moveCallbackRef = useRef(onMovePoint);
   callbackRef.current = onMapPoint;
+  moveCallbackRef.current = onMovePoint;
 
   useEffect(() => {
     if (!container.current) return;
@@ -51,7 +55,11 @@ export function MapView({ points, routes, selectedRouteId, searchedLocation, onM
     const markers: maplibregl.Marker[] = points.map((point, index) => {
       const markerType = index === 0 ? 'start' : index === points.length - 1 ? 'goal' : 'via';
       const color = getComputedStyle(document.documentElement).getPropertyValue(`--point-${markerType}`).trim();
-      const marker = new maplibregl.Marker({ color, scale: 0.72 }).setLngLat([point.lon, point.lat]).addTo(map);
+      const marker = new maplibregl.Marker({ color, scale: 0.72, draggable: pointsDraggable }).setLngLat([point.lon, point.lat]).addTo(map);
+      marker.on('dragend', () => {
+        const location = marker.getLngLat();
+        moveCallbackRef.current(index, { lat: location.lat, lon: location.lng });
+      });
       const label = document.createElementNS('http://www.w3.org/2000/svg', 'text');
       label.setAttribute('x', '13.5');
       label.setAttribute('y', '13.5');
@@ -62,11 +70,12 @@ export function MapView({ points, routes, selectedRouteId, searchedLocation, onM
       label.setAttribute('font-weight', '900');
       label.textContent = markerType === 'start' ? 'S' : markerType === 'goal' ? 'G' : String(index);
       marker.getElement().querySelector('svg')?.append(label);
-      marker.getElement().setAttribute('aria-hidden', 'true');
+      marker.getElement().setAttribute('aria-label', `${markerType === 'start' ? '始点' : markerType === 'goal' ? '終点' : `経由地点${index}`}${pointsDraggable ? '。ドラッグして移動' : ''}`);
+      if (pointsDraggable) marker.getElement().setAttribute('title', 'ドラッグして地点を移動');
       return marker;
     });
     return () => markers.forEach((marker) => marker.remove());
-  }, [points]);
+  }, [points, pointsDraggable]);
 
   useEffect(() => {
     const map = mapRef.current;

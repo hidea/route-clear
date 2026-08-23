@@ -54,6 +54,8 @@ export function App() {
   const [insertAt, setInsertAt] = useState<number>();
   const [confirmMessage, setConfirmMessage] = useState('');
   const [searchedLocation, setSearchedLocation] = useState<GeocodingResult>();
+  const [draggedPoint, setDraggedPoint] = useState<number>();
+  const [dragOverPoint, setDragOverPoint] = useState<number>();
   const mapSequenceStartedRef = useRef(false);
   const workerRef = useRef<Worker | undefined>(undefined);
   const requestRef = useRef('');
@@ -111,6 +113,38 @@ export function App() {
     setStatus(next.length >= 2 ? '地点を削除しました。ルートを再探索してください' : '地点を削除しました。地図で不足している地点を指定してください');
   };
 
+  const movePoint = (from: number, to: number) => {
+    if (running || from === to || to < 0 || to >= points.length) return;
+    setPoints((current) => {
+      const next = [...current];
+      const [moved] = next.splice(from, 1);
+      next.splice(to, 0, moved);
+      return next;
+    });
+    setRoutes([]); setSelected(undefined); setInsertAt(undefined);
+    mapSequenceStartedRef.current = true;
+    setStatus(`地点を${to + 1}番目へ移動しました。ルートを再探索してください`);
+  };
+
+  const moveMapPoint = (index: number, point: Coordinate) => {
+    if (running) {
+      setStatus('探索中は地点を移動できません');
+      return;
+    }
+    setPoints((current) => current.map((existing, pointIndex) => pointIndex === index ? point : existing));
+    setRoutes([]); setSelected(undefined); setInsertAt(undefined);
+    mapSequenceStartedRef.current = true;
+    setStatus(`${index === 0 ? '始点' : index === points.length - 1 ? '終点' : `経由地点${index}`}を移動しました。ルートを再探索してください`);
+  };
+
+  const reversePoints = () => {
+    if (running || points.length < 2) return;
+    setPoints((current) => [...current].reverse());
+    setRoutes([]); setSelected(undefined); setInsertAt(undefined);
+    mapSequenceStartedRef.current = true;
+    setStatus('地点を逆順にしました。ルートを再探索してください');
+  };
+
   const replacePoints = (next: Coordinate[], message: string) => {
     requestRef.current = ''; setRunning(false); setProgress(0); setRoutes([]); setSelected(undefined); setInsertAt(undefined); setPoints(next);
     mapSequenceStartedRef.current = false; setStatus(message);
@@ -157,10 +191,35 @@ export function App() {
                   const label = start ? 'START' : goal ? 'GOAL' : `VIA ${index}`;
                   const marker = start ? 'S' : goal ? 'G' : index;
                   return <Fragment key={`${point.lat}:${point.lon}:${index}`}>
-                    <div className="point-row">
+                    <div
+                      className={`point-row point-draggable${draggedPoint === index ? ' dragging' : ''}${dragOverPoint === index ? ' drag-over' : ''}`}
+                      draggable={!running}
+                      onDragStart={(event) => {
+                        if (event.target instanceof Element && event.target.closest('button')) {
+                          event.preventDefault();
+                          return;
+                        }
+                        setDraggedPoint(index);
+                        event.dataTransfer.effectAllowed = 'move';
+                        event.dataTransfer.setData('text/plain', String(index));
+                      }}
+                      onDragOver={(event) => { event.preventDefault(); event.dataTransfer.dropEffect = 'move'; setDragOverPoint(index); }}
+                      onDragLeave={() => setDragOverPoint((current) => current === index ? undefined : current)}
+                      onDrop={(event) => {
+                        event.preventDefault();
+                        const from = draggedPoint ?? Number(event.dataTransfer.getData('text/plain'));
+                        if (Number.isInteger(from)) movePoint(from, index);
+                        setDraggedPoint(undefined); setDragOverPoint(undefined);
+                      }}
+                      onDragEnd={() => { setDraggedPoint(undefined); setDragOverPoint(undefined); }}
+                    >
                       <span className={`point-dot${start ? ' start' : goal ? ' goal' : ''}`}>{marker}</span>
                       <div className="point-copy"><b>{label}</b><span>{point.lat.toFixed(4)}, {point.lon.toFixed(4)}</span></div>
-                      <button className="point-delete" type="button" onClick={() => removePoint(index)} aria-label={`${label}を削除`}>削除</button>
+                      <div className="point-controls">
+                        <button type="button" disabled={running || index === 0} onClick={() => movePoint(index, index - 1)} aria-label={`${label}を上へ移動`}>↑</button>
+                        <button type="button" disabled={running || index === points.length - 1} onClick={() => movePoint(index, index + 1)} aria-label={`${label}を下へ移動`}>↓</button>
+                        <button className="point-delete" type="button" disabled={running} onClick={() => removePoint(index)} aria-label={`${label}を削除`}>削除</button>
+                      </div>
                     </div>
                     {index < points.length - 1 && <button
                       className="point-insert"
@@ -178,9 +237,10 @@ export function App() {
                 {points.length === 0 && <div className="point-row point-placeholder"><span className="point-dot start">S</span><div className="point-copy"><b>START</b><span>地図で指定</span></div></div>}
                 {points.length < 2 && <div className="point-row point-placeholder"><span className="point-dot goal">G</span><div className="point-copy"><b>GOAL</b><span>地図で指定</span></div></div>}
               </div>
-              <p className="point-help">地点間の＋を押してから地図をクリックすると、その区間へ追加できます。</p>
+              <p className="point-help">地図上のマーカーはドラッグして移動できます。リストはドラッグまたは矢印で並べ替えられます。</p>
               <div className="point-actions">
                 <button className="text-button danger" type="button" onClick={() => confirmAction('すべての地点と探索結果をクリアしますか？', () => replacePoints([], '地点をクリアしました。地図で始点を指定してください'))}>クリア</button>
+                <button className="text-button" type="button" disabled={running || points.length < 2} onClick={reversePoints}>逆順にする</button>
                 <button className="text-button" type="button" onClick={() => confirmAction('現在の地点と探索結果を、佐多岬 → 宗谷岬へ置き換えますか？', () => replacePoints([SATA, SOYA], '佐多岬 → 宗谷岬へ戻しました'))}>佐多岬 → 宗谷岬に戻す</button>
               </div>
             </fieldset>
@@ -218,7 +278,7 @@ export function App() {
         <section className="map-stage">
           <div id="address-results-host" />
           <Suspense fallback={<div className="map map-loading">地図を読み込んでいます…</div>}>
-            <MapView points={points} routes={routes} selectedRouteId={selected} searchedLocation={searchedLocation} onMapPoint={setMapPoint} />
+            <MapView points={points} routes={routes} selectedRouteId={selected} searchedLocation={searchedLocation} pointsDraggable={!running} onMapPoint={setMapPoint} onMovePoint={moveMapPoint} />
           </Suspense>
           {routes.length > 0 && <div className="results-panel">
             <div className="result-tabs" role="group" aria-label="ルート候補">

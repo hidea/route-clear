@@ -26,6 +26,10 @@ legend { padding: 0 0 12px; color: var(--mlit-muted); font-size: 10px; font-weig
 .loss-settings fieldset { padding-top: 0; border-top: 0; }
 .point-list { display: grid; gap: 0; padding-block: 2px 8px; }
 .point-row { position: relative; display: grid; grid-template-columns: 26px minmax(0, 1fr) auto; align-items: center; column-gap: 12px; min-block-size: 42px; }
+.point-draggable { cursor: grab; border-radius: 3px; transition: background-color .12s, opacity .12s; }
+.point-draggable:active { cursor: grabbing; }
+.point-draggable.dragging { opacity: .42; }
+.point-draggable.drag-over { background: var(--mlit-soft); outline: 2px solid var(--mlit-blue); outline-offset: 2px; }
 .point-copy { display: grid; gap: 3px; min-inline-size: 0; }
 .point-row b { color: var(--mlit-muted); font-size: 9px; line-height: 1.2; letter-spacing: .16em; }
 .point-copy span { font-size: 13px; line-height: 1.25; font-variant-numeric: tabular-nums; }
@@ -35,6 +39,11 @@ legend { padding: 0 0 12px; color: var(--mlit-muted); font-size: 10px; font-weig
 .point-dot.goal { border-color: var(--point-goal); background: var(--point-goal); }
 .point-delete { min-block-size: 32px; padding-inline: 7px; border: 0; background: transparent; color: var(--mlit-muted); font-size: 10px; }
 .point-delete:hover { color: var(--mlit-alert); text-decoration: underline; }
+.point-controls { display: flex; align-items: center; gap: 1px; }
+.point-controls button { min-inline-size: 26px; min-block-size: 32px; padding-inline: 4px; border: 0; background: transparent; color: var(--mlit-muted); font-size: 11px; }
+.point-controls button:hover:not(:disabled) { color: var(--mlit-blue); background: var(--mlit-soft); }
+.point-controls button:disabled { opacity: .25; cursor: default; }
+.point-controls .point-delete { min-inline-size: auto; padding-inline: 5px; font-size: 10px; }
 .point-insert { position: relative; z-index: 2; justify-self: start; inline-size: 22px; block-size: 22px; margin-block: 1px; margin-inline-start: 2px; padding: 0; border: 1px solid var(--mlit-border); border-radius: 50%; background: var(--mlit-surface); color: var(--mlit-blue); font-size: 15px; line-height: 1; }
 .point-insert::before, .point-insert::after { content: ""; position: absolute; z-index: -1; inset-inline-start: 10px; inline-size: 1px; block-size: 7px; background: var(--mlit-border); }
 .point-insert::before { inset-block-end: 100%; }.point-insert::after { inset-block-start: 100%; }
@@ -45,6 +54,7 @@ legend { padding: 0 0 12px; color: var(--mlit-muted); font-size: 10px; font-weig
 .point-actions { display: flex; align-items: center; gap: 16px; }
 .text-button.danger { color: var(--mlit-alert); }
 .text-button { min-height: 38px; padding: 5px 0; background: transparent; border: 0; color: var(--mlit-blue); font-size: 12px; }
+.text-button:disabled { opacity: .45; cursor: default; }
 .field-help { margin: -3px 0 12px; color: var(--mlit-muted); font-size: 11px; line-height: 1.5; }
 .number-list { display: grid; gap: 9px; }
 .number-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px; min-height: 42px; font-size: 12px; }
@@ -57,6 +67,8 @@ legend { padding: 0 0 12px; color: var(--mlit-muted); font-size: 10px; font-weig
 .status progress { width: 100%; accent-color: var(--mlit-teal); }
 .map-stage { position: relative; min-width: 0; overflow: hidden; }.map { width: 100%; height: 100%; background: var(--mlit-soft); }
 .map-loading { display: grid; place-items: center; color: var(--mlit-muted); }
+.map .maplibregl-marker { cursor: grab; }
+.map .maplibregl-marker:active { cursor: grabbing; }
 .address-search { padding-block-end: 20px; }
 .address-search-form label { display: block; margin-block-end: 7px; color: var(--mlit-teal-dark); font-size: 11px; font-weight: 800; }
 .address-search-controls { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 7px; }
@@ -72,6 +84,10 @@ legend { padding: 0 0 12px; color: var(--mlit-muted); font-size: 10px; font-weig
 .geocoder-credit { display: inline-block; margin-block-start: 5px; color: var(--mlit-muted); font-size: 9px; }
 @media (pointer: coarse) {
   .address-search-controls input, .address-search-controls button, .address-results button { min-height: 48px; }
+  .point-controls button { min-inline-size: 40px; min-block-size: 44px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .point-draggable { transition: none; }
 }
 .results-panel { position: absolute; right: 24px; bottom: 24px; width: min(460px, calc(100% - 48px)); background: #fffffff2; backdrop-filter: blur(16px); border: 1px solid var(--mlit-border); box-shadow: 0 16px 48px #0c44664d; }
 .results-panel:has(.route-details[open]) { width: min(540px, calc(100% - 48px)); }
