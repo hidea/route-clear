@@ -1,5 +1,7 @@
 import { Fragment, lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { downloadGpx } from './gpx';
+import { AddressSearch } from './AddressSearch';
+import type { GeocodingResult } from './geocoding';
 import { DEFAULT_PROFILE, type Coordinate, type RouteCandidate, type RouteProfile, type WorkerResponse } from './types';
 
 const SATA: Coordinate = { lat: 31.001, lon: 130.659 };
@@ -51,6 +53,7 @@ export function App() {
   const [running, setRunning] = useState(false);
   const [insertAt, setInsertAt] = useState<number>();
   const [confirmMessage, setConfirmMessage] = useState('');
+  const [searchedLocation, setSearchedLocation] = useState<GeocodingResult>();
   const mapSequenceStartedRef = useRef(false);
   const workerRef = useRef<Worker | undefined>(undefined);
   const requestRef = useRef('');
@@ -139,6 +142,11 @@ export function App() {
             <p>交差点、狭路、坂などのロスを加味し、実効時間でルートを探索します。</p>
           </div>
 
+          <AddressSearch disabled={running} onSelect={(result) => {
+            setSearchedLocation({ ...result, id: `${result.id}:${Date.now()}` });
+            setMapPoint(result.point);
+          }} />
+
           <form onSubmit={(event) => { event.preventDefault(); search(); }}>
             <fieldset>
               <legend>地点</legend>
@@ -208,8 +216,9 @@ export function App() {
         </aside>
 
         <section className="map-stage">
+          <div id="address-results-host" />
           <Suspense fallback={<div className="map map-loading">地図を読み込んでいます…</div>}>
-            <MapView points={points} routes={routes} selectedRouteId={selected} onMapPoint={setMapPoint} />
+            <MapView points={points} routes={routes} selectedRouteId={selected} searchedLocation={searchedLocation} onMapPoint={setMapPoint} />
           </Suspense>
           {routes.length > 0 && <div className="results-panel">
             <div className="result-tabs" role="group" aria-label="ルート候補">

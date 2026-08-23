@@ -1,17 +1,19 @@
 import { useEffect, useRef, useState } from 'react';
 import maplibregl, { type GeoJSONSource, type Map as MapLibreMap } from 'maplibre-gl';
 import type { Coordinate, RouteCandidate } from './types';
+import type { GeocodingResult } from './geocoding';
 
 type Props = {
   points: Coordinate[];
   routes: RouteCandidate[];
   selectedRouteId?: string;
+  searchedLocation?: GeocodingResult;
   onMapPoint: (point: Coordinate) => void;
 };
 
 const emptyCollection = (): GeoJSON.FeatureCollection => ({ type: 'FeatureCollection', features: [] });
 
-export function MapView({ points, routes, selectedRouteId, onMapPoint }: Props) {
+export function MapView({ points, routes, selectedRouteId, searchedLocation, onMapPoint }: Props) {
   const container = useRef<HTMLDivElement>(null);
   const mapRef = useRef<MapLibreMap | undefined>(undefined);
   const [ready, setReady] = useState(false);
@@ -83,6 +85,16 @@ export function MapView({ points, routes, selectedRouteId, onMapPoint }: Props) 
       map.fitBounds(bounds, { padding: 50, duration: 700 });
     }
   }, [ready, routes, selectedRouteId]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !searchedLocation) return;
+    if (searchedLocation.bounds) {
+      map.fitBounds(searchedLocation.bounds, { padding: 90, maxZoom: 16, duration: 650 });
+    } else {
+      map.flyTo({ center: [searchedLocation.point.lon, searchedLocation.point.lat], zoom: 15, duration: 650 });
+    }
+  }, [searchedLocation]);
 
   return <div ref={container} className="map" aria-label="ルート選択地図" />;
 }
