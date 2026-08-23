@@ -97,32 +97,42 @@ const roadPriority = (highway: number) => {
   return undefined;
 };
 
-export type SignalClusterState = { count: number; distanceM: number; travelS: number };
+export type SignalClusterState = { count: number; distanceM: number };
+
+const SIGNAL_CLUSTER_MAX_DISTANCE_M = 45;
+
+function hasIntermediateRoadBranch(graph: PackedRoutingGraph, previous: number, current: number, selectedEdge: number) {
+  for (let edge = graph.edgeOffsets[current]; edge < graph.edgeOffsets[current + 1]; edge += 1) {
+    if (edge === selectedEdge || graph.edgeTo[edge] === previous) continue;
+    if (roadPriority(graph.highway[edge]) !== undefined) return true;
+  }
+  return false;
+}
 
 export function advanceSignalCluster(
   graph: PackedRoutingGraph,
   previous: number,
   current: number,
   edge: number,
-  edgeTravelS: number,
   state: SignalClusterState,
   incomingEdgeOverride = -1,
 ) {
   let next = { ...state };
   if (previous >= 0) {
     const incoming = incomingEdgeOverride >= 0 ? incomingEdgeOverride : incomingEdge(graph, previous, current);
-    const sameRoadClass = incoming >= 0 && roadPriority(graph.highway[incoming]) === roadPriority(graph.highway[edge]);
-    if (!sameRoadClass || Math.abs(packedEdgeTurnAngle(graph, incoming, edge)) > 45) next = { count: 0, distanceM: 0, travelS: 0 };
+    const sameOsmWay = incoming >= 0 && graph.edgeWayIds[incoming] === graph.edgeWayIds[edge];
+    const followsIntersectionCorridor = sameOsmWay && Math.abs(packedEdgeTurnAngle(graph, incoming, edge)) <= 30;
+    const intermediateBranch = !(graph.flags[current] & 1) && hasIntermediateRoadBranch(graph, previous, current, edge);
+    if (!followsIntersectionCorridor || intermediateBranch) next = { count: 0, distanceM: 0 };
   }
   next.distanceM += graph.distanceDm[edge] / 10;
-  next.travelS += edgeTravelS;
   const target = graph.edgeTo[edge];
   if (!(graph.flags[target] & 1)) {
-    if (next.distanceM > 100 || next.travelS > 30) next = { count: 0, distanceM: 0, travelS: 0 };
+    if (next.distanceM > SIGNAL_CLUSTER_MAX_DISTANCE_M) next = { count: 0, distanceM: 0 };
     return { factor: 1, state: next };
   }
-  const clustered = next.count > 0 && next.distanceM <= 100 && next.travelS <= 30;
-  return { factor: clustered ? 0 : 1, state: { count: clustered ? next.count + 1 : 1, distanceM: 0, travelS: 0 } };
+  const clustered = next.count > 0 && next.distanceM <= SIGNAL_CLUSTER_MAX_DISTANCE_M;
+  return { factor: clustered ? 0 : 1, state: { count: clustered ? next.count + 1 : 1, distanceM: 0 } };
 }
 
 export function packedSignalStopProbability(graph: PackedRoutingGraph, incomingEdge: number, profile: RouteProfile) {
@@ -201,7 +211,6 @@ export function packedAStarDetailed(graph: PackedRoutingGraph, start: number, go
   const previousEdge = new Int32Array(graph.latE7.length); previousEdge.fill(-1);
   const signalClusterCount = new Uint8Array(graph.latE7.length);
   const signalClusterDistanceM = new Float64Array(graph.latE7.length);
-  const signalClusterTravelS = new Float64Array(graph.latE7.length);
   const heap = new Heap(); heap.push(0, start);
   const goalLat = graph.latE7[goal] / 1e7, goalLon = graph.lonE7[goal] / 1e7, speed = profile.cruiseSpeedKmh / 3.6;
   while (heap.length) {
@@ -214,8 +223,8 @@ export function packedAStarDetailed(graph: PackedRoutingGraph, start: number, go
       const incoming = previousEdge[node];
       if (incoming >= 0 && restrictedTurn(graph, node, incoming, edge)) continue;
       const target = graph.edgeTo[edge], losses = packedEdgeLosses(graph, node, edge, profile, packedSignalStopProbability(graph, edge, profile));
-      const cluster = advanceSignalCluster(graph, previous[node], node, edge, losses.base, {
-        count: signalClusterCount[node], distanceM: signalClusterDistanceM[node], travelS: signalClusterTravelS[node],
+      const cluster = advanceSignalCluster(graph, previous[node], node, edge, {
+        count: signalClusterCount[node], distanceM: signalClusterDistanceM[node],
       }, incoming);
       losses.signals *= cluster.factor;
       let turnLoss = 0;
@@ -231,7 +240,6 @@ export function packedAStarDetailed(graph: PackedRoutingGraph, start: number, go
       costs[target] = value; previous[target] = node; previousEdge[target] = edge;
       signalClusterCount[target] = cluster.state.count;
       signalClusterDistanceM[target] = cluster.state.distanceM;
-      signalClusterTravelS[target] = cluster.state.travelS;
       heap.push(value + distance(graph.latE7[target] / 1e7, graph.lonE7[target] / 1e7, goalLat, goalLon) / speed, target);
     }
   }

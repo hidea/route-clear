@@ -98,19 +98,43 @@ describe('packed routing costs', () => {
     expect(packedEdgeLosses(track, 0, 0, DEFAULT_PROFILE).base).toBeCloseTo(1000 / (10 / 3.6));
     expect(packedEdgeLosses(track, 0, 0, DEFAULT_PROFILE).steepClimb).toBeCloseTo(168 * 27 / 10);
   });
-  it('counts signals within 100 m on the same road as one practical group', () => {
+  it('counts closely spaced signals on the same OSM way as one intersection', () => {
     const signalGraph = {
       ...graph,
       flags: new Uint8Array([0, 1, 1, 1]),
       edgeTo: new Uint32Array([1, 2, 3]), edgeWayIds: new Float64Array([10, 10, 10]),
-      distanceDm: new Uint32Array([1000, 1000, 1000]), highway: new Uint8Array([3, 3, 3]),
+      distanceDm: new Uint32Array([200, 200, 200]), highway: new Uint8Array([3, 3, 3]),
       startBearing: new Uint8Array(3), endBearing: new Uint8Array(3), edgeOffsets: new Uint32Array([0, 1, 2, 3, 3]),
     };
-    let state = { count: 0, distanceM: 0, travelS: 0 };
-    const first = advanceSignalCluster(signalGraph, -1, 0, 0, 10, state); state = first.state;
-    const second = advanceSignalCluster(signalGraph, 0, 1, 1, 10, state); state = second.state;
-    const third = advanceSignalCluster(signalGraph, 1, 2, 2, 10, state);
+    let state = { count: 0, distanceM: 0 };
+    const first = advanceSignalCluster(signalGraph, -1, 0, 0, state); state = first.state;
+    const second = advanceSignalCluster(signalGraph, 0, 1, 1, state); state = second.state;
+    const third = advanceSignalCluster(signalGraph, 1, 2, 2, state);
     expect([first.factor, second.factor, third.factor]).toEqual([1, 0, 0]);
+  });
+  it('keeps nearby signals on different OSM ways as separate intersections', () => {
+    const signalGraph = {
+      ...graph,
+      flags: new Uint8Array([0, 1, 1]),
+      edgeTo: new Uint32Array([1, 2]), edgeWayIds: new Float64Array([10, 11]),
+      distanceDm: new Uint32Array([200, 200]), highway: new Uint8Array([3, 3]),
+      startBearing: new Uint8Array(2), endBearing: new Uint8Array(2), edgeOffsets: new Uint32Array([0, 1, 2, 2]),
+    };
+    const first = advanceSignalCluster(signalGraph, -1, 0, 0, { count: 0, distanceM: 0 });
+    const second = advanceSignalCluster(signalGraph, 0, 1, 1, first.state);
+    expect([first.factor, second.factor]).toEqual([1, 1]);
+  });
+  it('keeps signals more than 45 m apart as separate intersections', () => {
+    const signalGraph = {
+      ...graph,
+      flags: new Uint8Array([0, 1, 1]),
+      edgeTo: new Uint32Array([1, 2]), edgeWayIds: new Float64Array([10, 10]),
+      distanceDm: new Uint32Array([200, 500]), highway: new Uint8Array([3, 3]),
+      startBearing: new Uint8Array(2), endBearing: new Uint8Array(2), edgeOffsets: new Uint32Array([0, 1, 2, 2]),
+    };
+    const first = advanceSignalCluster(signalGraph, -1, 0, 0, { count: 0, distanceM: 0 });
+    const second = advanceSignalCluster(signalGraph, 0, 1, 1, first.state);
+    expect([first.factor, second.factor]).toEqual([1, 1]);
   });
   it('uses cumulative shape-profile ascent when available', () => {
     const profiled = { ...graph, edgeAscentDm: new Uint32Array([1200, 0, 0, 0]) };

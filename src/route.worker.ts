@@ -207,13 +207,13 @@ function packedCandidate(graph: PackedRoutingGraph, points: Coordinate[], profil
   }
   let distanceM = 0, cyclingDistanceM = 0, ferryDistanceM = 0, trainDistanceM = 0, durationS = 0, ascentM = 0, signals = 0, signalRightTurns = 0, uncontrolledRightTurns = 0, uncontrolledLeftTurns = 0, stopSigns = 0, steepClimbM = 0, switchbackDescentM = 0, narrowUrbanM = 0;
   const losses = { signals: 0, rightTurns: 0, uncontrolledTurns: 0, stopSigns: 0, narrowUrban: 0, steepClimb: 0, switchbacks: 0, ferries: 0, shinkansen: 0 };
-  let signalCluster: SignalClusterState = { count: 0, distanceM: 0, travelS: 0 };
+  let signalCluster: SignalClusterState = { count: 0, distanceM: 0 };
   for (let index = 1; index < path.length; index += 1) {
     const from = path[index - 1], to = path[index];
     const edge = pathEdges[index - 1];
     const edgeLosses = packedEdgeLosses(graph, from, edge, evaluationProfile, packedSignalStopProbability(graph, edge, evaluationProfile));
     const previousEdge = index >= 2 ? pathEdges[index - 2] : -1;
-    const cluster = advanceSignalCluster(graph, index >= 2 ? path[index - 2] : -1, from, edge, edgeLosses.base, signalCluster, previousEdge);
+    const cluster = advanceSignalCluster(graph, index >= 2 ? path[index - 2] : -1, from, edge, signalCluster, previousEdge);
     edgeLosses.signals *= cluster.factor;
     signalCluster = cluster.state;
     const edgeDistance = graph.distanceDm[edge] / 10;
@@ -223,7 +223,7 @@ function packedCandidate(graph: PackedRoutingGraph, points: Coordinate[], profil
     else cyclingDistanceM += edgeDistance;
     durationS += edgeLosses.base + edgeLosses.signals + edgeLosses.stopSigns + edgeLosses.narrowUrban + edgeLosses.steepClimb + edgeLosses.switchbacks;
     losses.signals += edgeLosses.signals; losses.stopSigns += edgeLosses.stopSigns; losses.narrowUrban += edgeLosses.narrowUrban; losses.steepClimb += edgeLosses.steepClimb; losses.switchbacks += edgeLosses.switchbacks;
-    signals += Number(Boolean(graph.flags[to] & 1)); stopSigns += Number(Boolean(graph.flags[to] & 2));
+    signals += Number(Boolean(graph.flags[to] & 1) && cluster.factor === 1); stopSigns += Number(Boolean(graph.flags[to] & 2));
     if (edgeLosses.narrowUrban > 0) narrowUrbanM += edgeDistance;
     if (edgeLosses.ascentM > 0) steepClimbM += edgeDistance;
     if (edgeLosses.switchbacks > 0) switchbackDescentM += edgeDistance;
