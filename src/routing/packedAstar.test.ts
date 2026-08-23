@@ -18,8 +18,8 @@ const graph: PackedRoutingGraph = {
 };
 
 describe('packed routing costs', () => {
-  it('models correlated green and red right-turn outcomes', () => expect(expectedRightTurnLoss(DEFAULT_PROFILE)).toBeCloseTo(15.45));
-  it('adds deceleration loss to an uncontrolled turn on a different way', () => {
+  it('models correlated green and red right-turn outcomes', () => expect(expectedRightTurnLoss(DEFAULT_PROFILE)).toBeCloseTo(29));
+  it('uses the measured T-head loss when no straight exit exists', () => {
     const turnGraph = {
       ...graph,
       flags: new Uint8Array(4),
@@ -27,9 +27,19 @@ describe('packed routing costs', () => {
       highway: new Uint8Array([3, 3]), startBearing: new Uint8Array([0, 64]), endBearing: new Uint8Array([0, 64]),
       edgeOffsets: new Uint32Array([0, 1, 2, 2, 2]),
     };
-    expect(uncontrolledTurn(turnGraph, 0, 1, 1, DEFAULT_PROFILE)).toEqual({ direction: 'right', seconds: 6 });
+    expect(uncontrolledTurn(turnGraph, 0, 1, 1, DEFAULT_PROFILE)).toEqual({ direction: 'right', seconds: 21 });
     turnGraph.flags[1] = 1;
     expect(uncontrolledTurn(turnGraph, 0, 1, 1, DEFAULT_PROFILE).seconds).toBe(0);
+  });
+  it('uses the ordinary uncontrolled-right loss when a straight exit exists', () => {
+    const turnGraph = {
+      ...graph,
+      flags: new Uint8Array(4),
+      edgeTo: new Uint32Array([1, 2, 3]), edgeWayIds: new Float64Array([10, 20, 30]),
+      highway: new Uint8Array([3, 3, 3]), startBearing: new Uint8Array([0, 64, 0]), endBearing: new Uint8Array([0, 64, 0]),
+      edgeOffsets: new Uint32Array([0, 1, 3, 3, 3]),
+    };
+    expect(uncontrolledTurn(turnGraph, 0, 1, 1, DEFAULT_PROFILE)).toEqual({ direction: 'right', seconds: 25 });
   });
   it('adds the left-turn slowdown at a signal', () => {
     const turnGraph = {
@@ -39,7 +49,7 @@ describe('packed routing costs', () => {
       highway: new Uint8Array([3, 3]), startBearing: new Uint8Array([0, 192]), endBearing: new Uint8Array([0, 192]),
       edgeOffsets: new Uint32Array([0, 1, 2, 2, 2]),
     };
-    expect(uncontrolledTurn(turnGraph, 0, 1, 1, DEFAULT_PROFILE)).toEqual({ direction: 'left', seconds: 4 });
+    expect(uncontrolledTurn(turnGraph, 0, 1, 1, DEFAULT_PROFILE)).toEqual({ direction: 'left', seconds: 6 });
   });
   it('adjusts signal probability for the road hierarchy', () => {
     const signalGraph = {
@@ -48,11 +58,11 @@ describe('packed routing costs', () => {
       edgeTo: new Uint32Array([1, 2, 3]), edgeWayIds: new Float64Array([10, 10, 20]),
       highway: new Uint8Array([3, 3, 10]), edgeOffsets: new Uint32Array([0, 1, 3, 3, 3]),
     };
-    expect(packedSignalStopProbability(signalGraph, 0, DEFAULT_PROFILE)).toBeCloseTo(0.35);
+    expect(packedSignalStopProbability(signalGraph, 0, DEFAULT_PROFILE)).toBeCloseTo(0.25);
     const sideRoadGraph = { ...signalGraph, highway: new Uint8Array([10, 10, 3]) };
-    expect(packedSignalStopProbability(sideRoadGraph, 0, DEFAULT_PROFILE)).toBeCloseTo(0.65);
+    expect(packedSignalStopProbability(sideRoadGraph, 0, DEFAULT_PROFILE)).toBeCloseTo(0.4);
     const equalRoadGraph = { ...signalGraph, highway: new Uint8Array([3, 3, 3]) };
-    expect(packedSignalStopProbability(equalRoadGraph, 0, DEFAULT_PROFILE)).toBeCloseTo(0.5);
+    expect(packedSignalStopProbability(equalRoadGraph, 0, DEFAULT_PROFILE)).toBeCloseTo(0.4);
   });
   it('uses the ascent per 100m coefficient', () => expect(packedEdgeLosses(graph, 0, 0, DEFAULT_PROFILE).steepClimb).toBeCloseTo(168));
   it('uses configured speeds for grade2 and rougher unpaved surfaces', () => {
@@ -88,7 +98,7 @@ describe('packed routing costs', () => {
     expect(packedEdgeLosses(track, 0, 0, DEFAULT_PROFILE).base).toBeCloseTo(1000 / (10 / 3.6));
     expect(packedEdgeLosses(track, 0, 0, DEFAULT_PROFILE).steepClimb).toBeCloseTo(168 * 27 / 10);
   });
-  it('clusters up to three nearby signals on the same road', () => {
+  it('counts signals within 100 m on the same road as one practical group', () => {
     const signalGraph = {
       ...graph,
       flags: new Uint8Array([0, 1, 1, 1]),
@@ -100,7 +110,7 @@ describe('packed routing costs', () => {
     const first = advanceSignalCluster(signalGraph, -1, 0, 0, 10, state); state = first.state;
     const second = advanceSignalCluster(signalGraph, 0, 1, 1, 10, state); state = second.state;
     const third = advanceSignalCluster(signalGraph, 1, 2, 2, 10, state);
-    expect([first.factor, second.factor, third.factor]).toEqual([1, 0.25, 0.25]);
+    expect([first.factor, second.factor, third.factor]).toEqual([1, 0, 0]);
   });
   it('uses cumulative shape-profile ascent when available', () => {
     const profiled = { ...graph, edgeAscentDm: new Uint32Array([1200, 0, 0, 0]) };

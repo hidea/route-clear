@@ -47,10 +47,21 @@ export function MapView({ points, routes, selectedRouteId, onMapPoint }: Props) 
     const map = mapRef.current;
     if (!map) return;
     const markers: maplibregl.Marker[] = points.map((point, index) => {
-      const element = document.createElement('div');
-      element.className = `map-marker ${index === 0 ? 'start' : 'goal'}`;
-      element.textContent = index === 0 ? 'S' : index === points.length - 1 ? 'G' : String(index);
-      return new maplibregl.Marker({ element }).setLngLat([point.lon, point.lat]).addTo(map);
+      const markerType = index === 0 ? 'start' : index === points.length - 1 ? 'goal' : 'via';
+      const color = getComputedStyle(document.documentElement).getPropertyValue(`--point-${markerType}`).trim();
+      const marker = new maplibregl.Marker({ color, scale: 0.72 }).setLngLat([point.lon, point.lat]).addTo(map);
+      const label = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+      label.setAttribute('x', '13.5');
+      label.setAttribute('y', '13.5');
+      label.setAttribute('text-anchor', 'middle');
+      label.setAttribute('dominant-baseline', 'central');
+      label.setAttribute('fill', '#173847');
+      label.setAttribute('font-size', '10');
+      label.setAttribute('font-weight', '900');
+      label.textContent = markerType === 'start' ? 'S' : markerType === 'goal' ? 'G' : String(index);
+      marker.getElement().querySelector('svg')?.append(label);
+      marker.getElement().setAttribute('aria-hidden', 'true');
+      return marker;
     });
     return () => markers.forEach((marker) => marker.remove());
   }, [points]);

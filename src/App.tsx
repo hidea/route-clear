@@ -9,9 +9,8 @@ const formatKm = (meters: number) => `${(meters / 1000).toLocaleString('ja-JP', 
 const formatDuration = (seconds: number) => `${Math.floor(seconds / 3600)}時間${Math.round((seconds % 3600) / 60)}分`;
 const loadProfile = (): RouteProfile => {
   try {
-    const saved = JSON.parse(localStorage.getItem('route-clear-profile-v2') ?? '{}') as Partial<RouteProfile> & { uncontrolledLeftTurnLossSeconds?: number };
-    const leftTurnSlowdownLossSeconds = saved.leftTurnSlowdownLossSeconds ?? saved.uncontrolledLeftTurnLossSeconds ?? DEFAULT_PROFILE.leftTurnSlowdownLossSeconds;
-    return { ...DEFAULT_PROFILE, ...saved, leftTurnSlowdownLossSeconds };
+    const saved = JSON.parse(localStorage.getItem('route-clear-profile-v2') ?? '{}') as Partial<RouteProfile>;
+    return { ...DEFAULT_PROFILE, ...saved };
   } catch { return DEFAULT_PROFILE; }
 };
 
@@ -28,7 +27,9 @@ const controls: Array<{ key: keyof RouteProfile; label: string; unit: string; mi
   { key: 'rightTurnCrosswalkSuccessLossSeconds', label: '赤到着・横断成功ロス', unit: '秒/回', min: 0, max: 300, step: 1 },
   { key: 'rightTurnCrosswalkMissLossSeconds', label: '赤到着・横断失敗ロス', unit: '秒/回', min: 0, max: 300, step: 1 },
   { key: 'uncontrolledRightTurnLossSeconds', label: '無信号・一時停止なしの右折', unit: '秒/回', min: 0, max: 120, step: 1 },
-  { key: 'leftTurnSlowdownLossSeconds', label: '左折減速（信号ありを含む）', unit: '秒/回', min: 0, max: 120, step: 1 },
+  { key: 'signalLeftTurnLossSeconds', label: '信号左折', unit: '秒/回', min: 0, max: 120, step: 1 },
+  { key: 'uncontrolledLeftTurnLossSeconds', label: '無信号・一時停止なしの左折', unit: '秒/回', min: 0, max: 120, step: 1 },
+  { key: 'tJunctionTurnLossSeconds', label: 'T字路突き当たりの右左折', unit: '秒/回', min: 0, max: 120, step: 1 },
   { key: 'stopSignLossSeconds', label: '一時停止ロス', unit: '秒/回', min: 0, max: 120, step: 1 },
   { key: 'narrowUrbanLossSecondsPerKm', label: '狭い市街地', unit: '秒/km', min: 0, max: 600, step: 5 },
   { key: 'ascentLossSecondsPer100M', label: '上り（獲得標高100m）', unit: '秒/100m up', min: 0, max: 3600, step: 10 },
@@ -211,8 +212,11 @@ export function App() {
             <MapView points={points} routes={routes} selectedRouteId={selected} onMapPoint={setMapPoint} />
           </Suspense>
           {routes.length > 0 && <div className="results-panel">
-            <div className="result-tabs" role="tablist" aria-label="ルート候補">
-              {routes.map((route, index) => <button key={route.id} role="tab" aria-selected={selected === route.id} onClick={() => setSelected(route.id)}><small>ROUTE {index + 1}</small><b>{route.name}</b></button>)}
+            <div className="result-tabs" role="group" aria-label="ルート候補">
+              {routes.map((route, index) => {
+                const active = selected === route.id;
+                return <button key={route.id} type="button" aria-pressed={active} onClick={() => setSelected(route.id)}><small>{active ? '✓ 選択中' : `ROUTE ${index + 1}`}</small><b>{route.name}</b></button>;
+              })}
             </div>
             {selectedRoute && <div className="result-body">
               <dl className="summary-metrics">

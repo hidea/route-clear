@@ -6,3 +6,4 @@ dist/
 .cache/
 tools/graph-builder/target/
 /public/data/
+/resources/

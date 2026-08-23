@@ -24,7 +24,7 @@ describe('routing', () => {
   it('uses expected signal loss in edge cost', () => {
     const withoutSignal = edgeCost(graph.edges[0], { ...graph.nodes[1], signal: false }, DEFAULT_PROFILE);
     const withSignal = edgeCost(graph.edges[0], graph.nodes[1], DEFAULT_PROFILE);
-    expect(withSignal - withoutSignal).toBeCloseTo(21);
+    expect(withSignal - withoutSignal).toBeCloseTo(17.2);
   });
   it('avoids a signal when its expected loss makes the alternate route better', () => {
     const profile = { ...DEFAULT_PROFILE, signalAverageWaitSeconds: 300 };

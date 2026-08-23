@@ -217,8 +217,8 @@ E[L_signal]
 - `L_slowdown`: 停止しない場合の安全確認・減速ロス
 
 信号周期が不明なMVPでは、交差点規模、交差道路の道路クラス、進行方向に応じた既定値を使用する。
-同等クラスの道路同士では設定値をそのまま使い、走行道路が交差道路より上位なら停止確率を0.15下げ、下位なら0.15上げる。確率は0から1の範囲へ収める。
-同一道路クラスを直進する連続信号は、信号間300m以下かつ走行60秒以下の場合に最大3個まで同一クラスターとする。クラスター内の2個目と3個目は、信号状態の相関を考慮して通常の信号期待ロスの25%を加算する。右左折、道路クラスの変更、距離または時間の超過でクラスターをリセットする。
+同等クラスの道路同士と走行道路が交差道路より下位の場合は設定値をそのまま使い、走行道路が交差道路より上位なら停止確率を0.15下げる。確率は0から1の範囲へ収める。
+同一道路クラスを直進する連続信号は、信号間100m以下かつ走行30秒以下の場合に同一の実質的な信号グループとし、最初の1回だけ信号期待ロスを加算する。右左折、道路クラスの変更、距離または時間の超過でグループをリセットする。
 
 ### 7.5 九十九折りの下りコスト
 
@@ -285,6 +285,7 @@ L_stop
 ### 7.8 無信号・一時停止なしの右左折
 
 信号も一時停止もない交差点でも、道路の進入・退出方位が45度を超えて変化し、かつOSM Wayが切り替わる場合は右折または左折として扱う。右折・左折それぞれに減速・再加速のロス（秒/回）を設定できる。同一Wayの屈曲、フェリー、新幹線への乗換には適用しない。
+進入方向の正面35度以内に退出路がない場合だけをT字路突き当たりとし、通常交差点の右左折とは別の係数を適用する。T字路の横棒側から枝道へ入る右左折は通常交差点として扱う。
 
 ### 7.9 狭い市街地
 
@@ -302,15 +303,16 @@ L_stop
 
 ### 7.10 初期係数
 
-初期係数は実測値ではなく仮値とし、設定ファイルから変更可能にする。UIでは次の項目を調整できる。
+初期係数は2026-08-23に実走GPX約2,551kmから検証した値を基準とし、設定ファイルから変更可能にする。UIでは次の項目を調整できる。
 
 - 基準巡航速度
 - 信号停止確率
 - 停止時の平均待ち時間
 - 信号での減速・再加速ロス
 - 青信号通過時の減速ロス
-- 信号右折の追加ロス
+- 信号右折の内訳と信号左折ロス
 - 無信号・一時停止なしの右折・左折ロス
+- T字路突き当たりの右左折ロス
 - 一時停止ロス
 - 狭い市街地のロス（秒/km）
 - 上りロス（秒/獲得標高100m）
@@ -422,19 +424,21 @@ UIでは抽象的な「弱い・標準・強い」や倍率を使用せず、停
   ],
   "profile": {
     "cruiseSpeedKmh": 27,
-    "signalStopProbability": 0.5,
+    "signalStopProbability": 0.4,
     "signalAverageWaitSeconds": 30,
     "signalDecelAccelLossSeconds": 10,
     "signalPassSlowdownSeconds": 2,
     "grade2SpeedKmh": 16,
     "grade3OrWorseSpeedKmh": 10,
     "rightTurnArriveGreenProbability": 0.5,
-    "rightTurnTwoStageLossSeconds": 22,
+    "rightTurnTwoStageLossSeconds": 35,
     "rightTurnCrosswalkSuccessProbability": 0.9,
-    "rightTurnCrosswalkSuccessLossSeconds": 6,
-    "rightTurnCrosswalkMissLossSeconds": 35,
-    "uncontrolledRightTurnLossSeconds": 6,
-    "leftTurnSlowdownLossSeconds": 4,
+    "rightTurnCrosswalkSuccessLossSeconds": 20,
+    "rightTurnCrosswalkMissLossSeconds": 50,
+    "uncontrolledRightTurnLossSeconds": 25,
+    "signalLeftTurnLossSeconds": 6,
+    "uncontrolledLeftTurnLossSeconds": 16,
+    "tJunctionTurnLossSeconds": 21,
     "stopSignLossSeconds": 9,
     "narrowUrbanLossSecondsPerKm": 75,
     "ascentLossSecondsPer100M": 240,

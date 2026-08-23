@@ -118,11 +118,11 @@ export function advanceSignalCluster(
   next.travelS += edgeTravelS;
   const target = graph.edgeTo[edge];
   if (!(graph.flags[target] & 1)) {
-    if (next.distanceM > 300 || next.travelS > 60) next = { count: 0, distanceM: 0, travelS: 0 };
+    if (next.distanceM > 100 || next.travelS > 30) next = { count: 0, distanceM: 0, travelS: 0 };
     return { factor: 1, state: next };
   }
-  const clustered = next.count > 0 && next.count < 3 && next.distanceM <= 300 && next.travelS <= 60;
-  return { factor: clustered ? 0.25 : 1, state: { count: clustered ? next.count + 1 : 1, distanceM: 0, travelS: 0 } };
+  const clustered = next.count > 0 && next.distanceM <= 100 && next.travelS <= 30;
+  return { factor: clustered ? 0 : 1, state: { count: clustered ? next.count + 1 : 1, distanceM: 0, travelS: 0 } };
 }
 
 export function packedSignalStopProbability(graph: PackedRoutingGraph, incomingEdge: number, profile: RouteProfile) {
@@ -137,7 +137,7 @@ export function packedSignalStopProbability(graph: PackedRoutingGraph, incomingE
     if (priority !== undefined && (competingPriority === undefined || priority < competingPriority)) competingPriority = priority;
   }
   if (competingPriority === undefined || competingPriority === incomingPriority) return profile.signalStopProbability;
-  const adjustment = incomingPriority < competingPriority ? -0.15 : 0.15;
+  const adjustment = incomingPriority < competingPriority ? -0.15 : 0;
   return Math.min(1, Math.max(0, profile.signalStopProbability + adjustment));
 }
 
@@ -170,6 +170,13 @@ function incomingEdge(graph: PackedRoutingGraph, previous: number, current: numb
   return -1;
 }
 
+function junctionHasStraightExit(graph: PackedRoutingGraph, current: number, incoming: number) {
+  for (let edge = graph.edgeOffsets[current]; edge < graph.edgeOffsets[current + 1]; edge += 1) {
+    if (Math.abs(packedEdgeTurnAngle(graph, incoming, edge)) <= 35) return true;
+  }
+  return false;
+}
+
 export function uncontrolledTurn(graph: PackedRoutingGraph, previous: number, current: number, outgoingEdge: number, profile: RouteProfile, incomingEdgeOverride = -1) {
   if (graph.flags[current] & 2) return { direction: 'straight' as const, seconds: 0 };
   const incoming = incomingEdgeOverride >= 0 ? incomingEdgeOverride : incomingEdge(graph, previous, current);
@@ -178,8 +185,11 @@ export function uncontrolledTurn(graph: PackedRoutingGraph, previous: number, cu
   const angle = packedEdgeTurnAngle(graph, incoming, outgoingEdge);
   if (angle > 45) return graph.flags[current] & 1
     ? { direction: 'straight' as const, seconds: 0 }
-    : { direction: 'right' as const, seconds: profile.uncontrolledRightTurnLossSeconds };
-  if (angle < -45) return { direction: 'left' as const, seconds: profile.leftTurnSlowdownLossSeconds };
+    : { direction: 'right' as const, seconds: junctionHasStraightExit(graph, current, incoming) ? profile.uncontrolledRightTurnLossSeconds : profile.tJunctionTurnLossSeconds };
+  if (angle < -45) {
+    if (graph.flags[current] & 1) return { direction: 'left' as const, seconds: profile.signalLeftTurnLossSeconds };
+    return { direction: 'left' as const, seconds: junctionHasStraightExit(graph, current, incoming) ? profile.uncontrolledLeftTurnLossSeconds : profile.tJunctionTurnLossSeconds };
+  }
   return { direction: 'straight' as const, seconds: 0 };
 }
 
