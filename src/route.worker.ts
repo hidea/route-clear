@@ -4,6 +4,7 @@ import { aStar, edgeCost, nearestNode } from './routing/astar';
 import { attachRoutingShapes, parseRoutingGraph, shapePoint, type PackedRoutingGraph } from './routing/binary';
 import { advanceSignalCluster, expectedRightTurnLoss, nearestPackedNode, packedAStarDetailed, packedEdgeLosses, packedEdgeTurnAngle, packedSignalStopProbability, type SignalClusterState, uncontrolledTurn } from './routing/packedAstar';
 import type { GraphEdge, RoutingGraph } from './routing/graph';
+import { isOnKyushu } from './geography';
 
 const ctx: DedicatedWorkerGlobalScope = self as unknown as DedicatedWorkerGlobalScope;
 type DataTile = { id: string; url: string; shapeUrl?: string; restrictionsUrl?: string; bbox: [number, number, number, number]; bytes?: number; shapeBytes?: number };
@@ -274,7 +275,7 @@ ctx.onmessage = async (event: MessageEvent<RouteRequest>) => {
     if (graph) {
       progress('実道路グラフへ地点をスナップ中', 0.45);
       const packed = 'latE7' in graph;
-      const crossesFromKyushu = request.points[0].lat < 34.2 && request.points.at(-1)!.lat > 34.5;
+      const crossesFromKyushu = isOnKyushu(request.points[0]) && request.points.at(-1)!.lat > 34.5;
       let routes: RouteCandidate[];
       if (packed && crossesFromKyushu) {
         const candidates: RouteCandidate[] = [];
