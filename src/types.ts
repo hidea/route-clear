@@ -2,6 +2,7 @@ export type Coordinate = { lat: number; lon: number };
 
 export type RouteProfile = {
   cruiseSpeedKmh: number;
+  cyclewaysAsWalking: boolean;
   signalStopProbability: number;
   signalAverageWaitSeconds: number;
   signalDecelAccelLossSeconds: number;
@@ -69,6 +70,7 @@ export type WorkerResponse =
 
 export const DEFAULT_PROFILE: RouteProfile = {
   cruiseSpeedKmh: 27,
+  cyclewaysAsWalking: false,
   signalStopProbability: 0.4,
   signalAverageWaitSeconds: 30,
   signalDecelAccelLossSeconds: 10,

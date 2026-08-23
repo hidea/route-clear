@@ -30,4 +30,9 @@ describe('routing', () => {
     const profile = { ...DEFAULT_PROFILE, signalAverageWaitSeconds: 300 };
     expect(aStar(graph, 0, 3, profile)).toEqual([0, 2, 3]);
   });
+  it('treats cycleways as 3 km/h walking links when configured', () => {
+    const cyclewayGraph = { ...graph, nodes: graph.nodes.map((node) => ({ ...node, signal: false })), edges: graph.edges.map((edge, index) => ({ ...edge, highway: index < 2 ? 'cycleway' : edge.highway })) };
+    expect(edgeCost(cyclewayGraph.edges[0], cyclewayGraph.nodes[1], { ...DEFAULT_PROFILE, cyclewaysAsWalking: true })).toBeCloseTo(1000 / (3 / 3.6));
+    expect(aStar(cyclewayGraph, 0, 3, { ...DEFAULT_PROFILE, cyclewaysAsWalking: true })).toEqual([0, 2, 3]);
+  });
 });

@@ -4,6 +4,7 @@ html, body, #root { margin: 0; min-width: 320px; min-height: 100%; }
 button, input { font: inherit; }
 button { cursor: pointer; }
 button:focus-visible, input:focus-visible { outline: 3px solid var(--mlit-blue); outline-offset: 3px; }
+input[type="checkbox"] { accent-color: var(--mlit-blue); }
 .app-shell { min-height: 100vh; background: var(--mlit-bg); }
 .topbar { height: 74px; display: flex; align-items: center; justify-content: space-between; padding: 0 28px; border-bottom: 1px solid var(--mlit-border); background: var(--mlit-surface); }
 .topbar h1 { margin: -2px 0 0; font-size: 25px; letter-spacing: -0.04em; }
@@ -16,6 +17,8 @@ button:focus-visible, input:focus-visible { outline: 3px solid var(--mlit-blue);
 .panel-intro .kicker { color: var(--mlit-teal-dark); font-size: 10px; font-weight: 800; letter-spacing: .17em; margin: 0; }
 fieldset { border: 0; padding: 20px 0; margin: 0; border-top: 1px solid var(--mlit-border); }
 legend { padding: 0 0 12px; color: var(--mlit-muted); font-size: 10px; font-weight: 800; letter-spacing: .18em; text-transform: uppercase; }
+.checkbox-row { display: flex; align-items: center; gap: 10px; min-block-size: 48px; color: var(--mlit-text); cursor: pointer; font-size: 13px; }
+.checkbox-row input { inline-size: 18px; block-size: 18px; margin: 0; flex: 0 0 auto; }
 .visually-hidden { position: absolute !important; clip-path: inset(50%) !important; overflow: hidden !important; width: 1px !important; height: 1px !important; margin: -1px !important; padding: 0 !important; border: 0 !important; white-space: nowrap !important; }
 .loss-settings { border-top: 1px solid var(--mlit-border); }
 .loss-settings summary { position: relative; display: flex; align-items: center; min-height: 50px; padding-inline-end: 24px; color: var(--mlit-muted); cursor: pointer; font-size: 10px; font-weight: 800; letter-spacing: .18em; text-transform: uppercase; list-style: none; }

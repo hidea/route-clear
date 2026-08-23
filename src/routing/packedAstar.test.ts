@@ -146,6 +146,12 @@ describe('packed routing costs', () => {
     expect(packedEdgeLosses(tunnelGraph, 0, 0, DEFAULT_PROFILE).steepClimb).toBe(0);
   });
   it('avoids the signal and steep edge', () => expect(packedAStar(graph, 0, 3, DEFAULT_PROFILE)).toEqual([0, 2, 3]));
+  it('treats cycleway edges as 3 km/h walking links when configured', () => {
+    const cyclewayGraph = { ...graph, highway: new Uint8Array([16, 5, 16, 5]), elevationsDm: new Int16Array(4), flags: new Uint8Array(4) };
+    expect(packedAStar(cyclewayGraph, 0, 3, DEFAULT_PROFILE)).toEqual([0, 1, 3]);
+    expect(packedEdgeLosses(cyclewayGraph, 0, 0, { ...DEFAULT_PROFILE, cyclewaysAsWalking: true }).base).toBeCloseTo(1000 / (3 / 3.6));
+    expect(packedAStar(cyclewayGraph, 0, 3, { ...DEFAULT_PROFILE, cyclewaysAsWalking: true })).toEqual([0, 2, 3]);
+  });
   it('preserves the selected edge when parallel ways share both nodes', () => {
     const parallel = {
       ...graph,

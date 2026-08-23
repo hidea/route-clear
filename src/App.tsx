@@ -16,7 +16,7 @@ const loadProfile = (): RouteProfile => {
   } catch { return DEFAULT_PROFILE; }
 };
 
-const controls: Array<{ key: keyof RouteProfile; label: string; unit: string; min: number; max: number; step: number }> = [
+const controls: Array<{ key: Exclude<keyof RouteProfile, 'cyclewaysAsWalking'>; label: string; unit: string; min: number; max: number; step: number }> = [
   { key: 'signalStopProbability', label: '信号停止確率（同等道路）', unit: '', min: 0, max: 1, step: 0.01 },
   { key: 'signalAverageWaitSeconds', label: '停止時の平均待ち', unit: '秒', min: 0, max: 300, step: 1 },
   { key: 'signalDecelAccelLossSeconds', label: '信号の減速・再加速', unit: '秒/回', min: 0, max: 120, step: 1 },
@@ -249,6 +249,7 @@ export function App() {
             <fieldset>
               <legend>走行条件</legend>
               <label className="number-row" htmlFor="cruise-speed"><span>基準巡航速度</span><span className="number-control"><input id="cruise-speed" name="cruiseSpeedKmh" type="number" min="5" max="60" step="0.1" required value={profile.cruiseSpeedKmh} onChange={(e) => setProfile({ ...profile, cruiseSpeedKmh: Number(e.target.value) })} /><span>km/h</span></span></label>
+              <label className="checkbox-row" htmlFor="cycleways-as-walking"><input id="cycleways-as-walking" name="cyclewaysAsWalking" type="checkbox" checked={profile.cyclewaysAsWalking} onChange={(e) => setProfile({ ...profile, cyclewaysAsWalking: e.target.checked })} /><span>サイクリングロードを歩道扱い（3km/h）</span></label>
             </fieldset>
 
             <details className="loss-settings">

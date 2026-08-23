@@ -11,6 +11,7 @@ export function geoDistance(a: Pick<GraphNode, 'lat' | 'lon'>, b: Pick<GraphNode
 }
 
 function roadSpeedKmh(edge: GraphEdge, profile: RouteProfile): number {
+  if (profile.cyclewaysAsWalking && edge.highway === 'cycleway') return 3;
   const roadLimit: Record<string, number> = {
     cycleway: 32, primary: 31, secondary: 30, tertiary: 29, unclassified: 27,
     residential: 24, living_street: 18, service: 20, track: 17, path: 16,
@@ -97,4 +98,3 @@ export function aStar(graph: RoutingGraph, start: number, goal: number, profile:
   for (let node = goal; node !== start;) { node = previous[node]; if (node < 0) return []; path.push(node); }
   return path.reverse();
 }
-
