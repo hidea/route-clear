@@ -193,16 +193,6 @@ export function App() {
                   return <Fragment key={`${point.lat}:${point.lon}:${index}`}>
                     <div
                       className={`point-row point-draggable${draggedPoint === index ? ' dragging' : ''}${dragOverPoint === index ? ' drag-over' : ''}`}
-                      draggable={!running}
-                      onDragStart={(event) => {
-                        if (event.target instanceof Element && event.target.closest('button')) {
-                          event.preventDefault();
-                          return;
-                        }
-                        setDraggedPoint(index);
-                        event.dataTransfer.effectAllowed = 'move';
-                        event.dataTransfer.setData('text/plain', String(index));
-                      }}
                       onDragOver={(event) => { event.preventDefault(); event.dataTransfer.dropEffect = 'move'; setDragOverPoint(index); }}
                       onDragLeave={() => setDragOverPoint((current) => current === index ? undefined : current)}
                       onDrop={(event) => {
@@ -211,8 +201,19 @@ export function App() {
                         if (Number.isInteger(from)) movePoint(from, index);
                         setDraggedPoint(undefined); setDragOverPoint(undefined);
                       }}
-                      onDragEnd={() => { setDraggedPoint(undefined); setDragOverPoint(undefined); }}
                     >
+                      <span
+                        className="point-drag-handle"
+                        draggable={!running}
+                        aria-hidden="true"
+                        title="ドラッグして並べ替え"
+                        onDragStart={(event) => {
+                          setDraggedPoint(index);
+                          event.dataTransfer.effectAllowed = 'move';
+                          event.dataTransfer.setData('text/plain', String(index));
+                        }}
+                        onDragEnd={() => { setDraggedPoint(undefined); setDragOverPoint(undefined); }}
+                      >⠿</span>
                       <span className={`point-dot${start ? ' start' : goal ? ' goal' : ''}`}>{marker}</span>
                       <div className="point-copy"><b>{label}</b><span>{point.lat.toFixed(4)}, {point.lon.toFixed(4)}</span></div>
                       <div className="point-controls">

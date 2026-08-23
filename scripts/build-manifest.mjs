@@ -13,7 +13,7 @@ const files = [
   'overview.rcg',
 ];
 const coverageBbox = {
-  'chubu-region': [135.7, 34.0, 139.1, 38.1],
+  'chubu-region': [135.7, 35.0, 139.1, 38.1],
   'chugoku-region': [130.6, 33.3, 134.7, 35.7],
   hokkaido: [139.0, 41.3, 146.0, 46.0],
   'kansai-region': [134.0, 33.3, 136.9, 36.1],

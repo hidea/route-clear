@@ -5,13 +5,15 @@ import { attachRoutingShapes, parseRoutingGraph, shapePoint, type PackedRoutingG
 import { advanceSignalCluster, expectedRightTurnLoss, nearestPackedNode, packedAStarDetailed, packedEdgeLosses, packedEdgeTurnAngle, packedSignalStopProbability, type SignalClusterState, uncontrolledTurn } from './routing/packedAstar';
 import type { GraphEdge, RoutingGraph } from './routing/graph';
 import { isOnKyushu } from './geography';
+import { mergeRegionalCandidates, planRegionalSegments } from './routing/regional';
 
 const ctx: DedicatedWorkerGlobalScope = self as unknown as DedicatedWorkerGlobalScope;
-type DataTile = { id: string; url: string; shapeUrl?: string; restrictionsUrl?: string; bbox: [number, number, number, number]; bytes?: number; shapeBytes?: number };
+type DataTile = { id: string; url: string; shapeUrl?: string; restrictionsUrl?: string; bbox: [number, number, number, number]; bytes?: number; shapeBytes?: number; detail?: boolean };
 type DataManifest = { productionReady: boolean; ferryStatusUrl?: string; tiles: DataTile[] };
 type AnyGraph = RoutingGraph | PackedRoutingGraph;
 type RawRestriction = { fromWay: number; viaNode: number; toWay: number; only: boolean };
 const graphCache = new Map<string, Promise<AnyGraph>>();
+let manifestPromise: Promise<DataManifest> | undefined;
 const toRad = (degree: number) => degree * Math.PI / 180;
 const distance = (a: Coordinate, b: Coordinate) => {
   const earth = 6_371_000;
@@ -93,22 +95,24 @@ function candidate(id: string, name: string, points: Coordinate[], profile: Rout
 const contains = (bbox: DataTile['bbox'], point: Coordinate) =>
   point.lon >= bbox[0] && point.lat >= bbox[1] && point.lon <= bbox[2] && point.lat <= bbox[3];
 
-async function findGraph(points: Coordinate[], report?: (message: string, progress: number) => void, overviewOnly = false): Promise<AnyGraph | undefined> {
-  const manifestUrl = new URL('../data/manifest.json', ctx.location.href);
-  const manifest = await fetch(manifestUrl).then((response) => {
+const manifestUrl = () => new URL('../data/manifest.json', ctx.location.href);
+
+function getManifest() {
+  if (!manifestPromise) manifestPromise = fetch(manifestUrl()).then((response) => {
     if (!response.ok) throw new Error(`データマニフェスト: HTTP ${response.status}`);
     return response.json() as Promise<DataManifest>;
   });
-  const tile = overviewOnly
-    ? manifest.tiles.find((candidate) => candidate.id === 'overview')
-    : manifest.tiles.find((candidate) => points.every((point) => contains(candidate.bbox, point)));
-  if (!tile) return undefined;
-  report?.(`道路・形状データ ${Math.round(((tile.bytes ?? 0) + (tile.shapeBytes ?? 0)) / 1024 / 1024)} MBを取得中`, 0.22);
-  const url = new URL(tile.url, manifestUrl).href;
+  return manifestPromise;
+}
+
+async function loadTileGraph(tile: DataTile, manifest: DataManifest, report?: (message: string, progress: number) => void, progress = 0.22): Promise<AnyGraph> {
+  const baseUrl = manifestUrl();
+  report?.(`道路・形状データ ${Math.round(((tile.bytes ?? 0) + (tile.shapeBytes ?? 0)) / 1024 / 1024)} MBを取得中`, progress);
+  const url = new URL(tile.url, baseUrl).href;
   if (!graphCache.has(url)) {
-    const shapeResponsePromise = tile.shapeUrl ? fetch(new URL(tile.shapeUrl, manifestUrl)) : undefined;
-    const statusResponsePromise = manifest.ferryStatusUrl ? fetch(new URL(manifest.ferryStatusUrl, manifestUrl)) : undefined;
-    const restrictionResponsePromise = tile.restrictionsUrl ? fetch(new URL(tile.restrictionsUrl, manifestUrl)) : undefined;
+    const shapeResponsePromise = tile.shapeUrl ? fetch(new URL(tile.shapeUrl, baseUrl)) : undefined;
+    const statusResponsePromise = manifest.ferryStatusUrl ? fetch(new URL(manifest.ferryStatusUrl, baseUrl)) : undefined;
+    const restrictionResponsePromise = tile.restrictionsUrl ? fetch(new URL(tile.restrictionsUrl, baseUrl)) : undefined;
     graphCache.set(url, fetch(url).then(async (response) => {
       if (!response.ok) throw new Error(`道路グラフ: HTTP ${response.status}`);
       if (!new URL(url).pathname.endsWith('.rcg')) return response.json() as Promise<RoutingGraph>;
@@ -141,7 +145,20 @@ async function findGraph(points: Coordinate[], report?: (message: string, progre
       return graph;
     }));
   }
-  return graphCache.get(url);
+  return graphCache.get(url)!;
+}
+
+function evictTileGraph(tile: DataTile) {
+  graphCache.delete(new URL(tile.url, manifestUrl()).href);
+}
+
+async function findGraph(points: Coordinate[], report?: (message: string, progress: number) => void, overviewOnly = false): Promise<{ graph: AnyGraph; tile: DataTile; manifest: DataManifest } | undefined> {
+  const manifest = await getManifest();
+  const tile = overviewOnly
+    ? manifest.tiles.find((candidate) => candidate.id === 'overview')
+    : manifest.tiles.find((candidate) => points.every((point) => contains(candidate.bbox, point)));
+  if (!tile) return undefined;
+  return { graph: await loadTileGraph(tile, manifest, report), tile, manifest };
 }
 
 function graphCandidate(graph: RoutingGraph, points: Coordinate[], profile: RouteProfile, id = 'real-road', name = '実道路・ロス最小'): RouteCandidate {
@@ -235,6 +252,65 @@ function packedCandidate(graph: PackedRoutingGraph, points: Coordinate[], profil
   return { id, name, coordinates, stats: { distanceM, cyclingDistanceM, ferryDistanceM, trainDistanceM, durationS, lossS, ascentM, signals, signalRightTurns, uncontrolledRightTurns, uncontrolledLeftTurns, stopSigns, steepClimbM, switchbackDescentM, narrowUrbanM, losses } };
 }
 
+async function refineWithRegionalGraphs(
+  guide: RouteCandidate,
+  overviewGraph: PackedRoutingGraph,
+  manifest: DataManifest,
+  requiredPoints: Coordinate[],
+  routeProfile: RouteProfile,
+  evaluationProfile: RouteProfile,
+  report: (message: string, progress: number) => void,
+  options: { avoidFerries?: boolean; avoidFerriesSouthOf?: number } = {},
+): Promise<RouteCandidate> {
+  const segments = planRegionalSegments(guide.coordinates, manifest.tiles.filter((tile) => tile.detail));
+  if (!segments.length) return guide;
+  const parts: RouteCandidate[] = [];
+  const requiredIndexes = requiredPoints.map((point) => {
+    let bestIndex = 0;
+    let bestDistance = Infinity;
+    for (let index = 0; index < guide.coordinates.length; index += 1) {
+      const [lon, lat] = guide.coordinates[index];
+      const value = distance(point, { lat, lon });
+      if (value < bestDistance) { bestDistance = value; bestIndex = index; }
+    }
+    return { point, index: bestIndex };
+  });
+
+  for (let index = 0; index < segments.length; index += 1) {
+    const segment = segments[index];
+    const progress = 0.48 + (index / segments.length) * 0.42;
+    report(`地方詳細 ${segment.tile.id} (${index + 1}/${segments.length})`, progress);
+    const segmentPoints = [
+      segment.start,
+      ...requiredIndexes.filter((required) => required.index > segment.startIndex && required.index < segment.endIndex).map((required) => required.point),
+      segment.end,
+    ];
+    try {
+      const graph = await loadTileGraph(segment.tile, manifest, report, progress);
+      if (!('latE7' in graph)) throw new Error(`${segment.tile.id}の詳細グラフ形式が不正です`);
+      const startNode = nearestPackedNode(graph, segment.start);
+      const endNode = nearestPackedNode(graph, segment.end);
+      const snappedStart = { lat: graph.latE7[startNode] / 1e7, lon: graph.lonE7[startNode] / 1e7 };
+      const snappedEnd = { lat: graph.latE7[endNode] / 1e7, lon: graph.lonE7[endNode] / 1e7 };
+      const startSnapM = distance(segment.start, snappedStart);
+      const endSnapM = distance(segment.end, snappedEnd);
+      if (startSnapM > 2_000 || endSnapM > 2_000) {
+        throw new Error(`${segment.tile.id}の境界地点 ${segment.start.lat.toFixed(3)},${segment.start.lon.toFixed(3)} / ${segment.end.lat.toFixed(3)},${segment.end.lon.toFixed(3)} が詳細道路から離れすぎています（${Math.round(startSnapM / 1000)} km / ${Math.round(endSnapM / 1000)} km）`);
+      }
+      parts.push(packedCandidate(graph, segmentPoints, routeProfile, `${guide.id}-${segment.tile.id}`, guide.name, evaluationProfile, options));
+    } catch (error) {
+      report(`${segment.tile.id}は全国概要で接続: ${error instanceof Error ? error.message : '地方境界を接続できません'}`, progress);
+      const fallback = packedCandidate(overviewGraph, segmentPoints, routeProfile, `${guide.id}-${segment.tile.id}-overview`, guide.name, evaluationProfile, options);
+      fallback.coordinates = guide.coordinates.slice(segment.startIndex, segment.endIndex + 1);
+      parts.push(fallback);
+    } finally {
+      evictTileGraph(segment.tile);
+    }
+  }
+  report('地方詳細ルートを結合中', 0.92);
+  return mergeRegionalCandidates(parts, guide.id, guide.name);
+}
+
 const balancedProfile = (profile: RouteProfile): RouteProfile => ({
   ...profile,
   signalAverageWaitSeconds: profile.signalAverageWaitSeconds * 0.4,
@@ -261,46 +337,57 @@ ctx.onmessage = async (event: MessageEvent<RouteRequest>) => {
   try {
     const progress = (message: string, value: number) => ctx.postMessage({ type: 'progress', id: request.id, message, progress: value } satisfies WorkerResponse);
     progress('全国概要グラフを確認中', 0.15);
-    let graph = await findGraph(request.points, progress);
-    if (graph && 'latE7' in graph) {
+    let graphSelection = await findGraph(request.points, progress);
+    if (graphSelection && 'latE7' in graphSelection.graph) {
       const snapTooFar = request.points.some((point) => {
-        const node = nearestPackedNode(graph as PackedRoutingGraph, point);
-        return distance(point, { lat: (graph as PackedRoutingGraph).latE7[node] / 1e7, lon: (graph as PackedRoutingGraph).lonE7[node] / 1e7 }) > 5_000;
+        const graph = graphSelection!.graph as PackedRoutingGraph;
+        const node = nearestPackedNode(graph, point);
+        return distance(point, { lat: graph.latE7[node] / 1e7, lon: graph.lonE7[node] / 1e7 }) > 5_000;
       });
       if (snapTooFar) {
         progress('地方データの実収録範囲外を検出。全国概要グラフへ切替中', 0.34);
-        graph = await findGraph(request.points, progress, true);
+        graphSelection = await findGraph(request.points, progress, true);
       }
     }
-    if (graph) {
+    if (graphSelection) {
+      const { graph, tile, manifest } = graphSelection;
       progress('実道路グラフへ地点をスナップ中', 0.45);
       const packed = 'latE7' in graph;
+      const refine = async (guide: RouteCandidate, routeProfile: RouteProfile, requiredPoints = request.points, evaluationProfile = request.profile, options: { avoidFerries?: boolean; avoidFerriesSouthOf?: number } = {}) =>
+        packed && tile.id === 'overview'
+          ? refineWithRegionalGraphs(guide, graph as PackedRoutingGraph, manifest, requiredPoints, routeProfile, evaluationProfile, progress, options)
+          : guide;
       const crossesFromKyushu = isOnKyushu(request.points[0]) && request.points.at(-1)!.lat > 34.5;
       let routes: RouteCandidate[];
       if (packed && crossesFromKyushu) {
         const candidates: RouteCandidate[] = [];
         progress('関門海峡経由を探索中', 0.58);
         try {
-          candidates.push(packedCandidate(graph as PackedRoutingGraph, request.points, request.profile, 'kanmon', '関門海峡経由', request.profile, { avoidFerriesSouthOf: 34.5 }));
+          const options = { avoidFerriesSouthOf: 34.5 };
+          const guide = packedCandidate(graph as PackedRoutingGraph, request.points, request.profile, 'kanmon', '関門海峡経由', request.profile, options);
+          candidates.push(await refine(guide, request.profile, request.points, request.profile, options));
         } catch {
           // A missing optional candidate must not discard another independently valid route.
         }
         progress('臼杵・八幡浜フェリー経由を探索中', 0.76);
         const ferryPoints = [request.points[0], { lat: 33.126, lon: 131.818 }, { lat: 33.457, lon: 132.437 }, ...request.points.slice(1)];
         try {
-          candidates.push(packedCandidate(graph as PackedRoutingGraph, ferryPoints, request.profile, 'usuki-yawatahama', '臼杵→八幡浜フェリー経由'));
+          const guide = packedCandidate(graph as PackedRoutingGraph, ferryPoints, request.profile, 'usuki-yawatahama', '臼杵→八幡浜フェリー経由');
+          candidates.push(await refine(guide, request.profile, ferryPoints));
         } catch {
           // Keep the independently valid Kanmon candidate when this alternative is unavailable.
         }
         if (candidates.length === 0) throw new Error('九州から本州方面への実道路経路がありません');
         routes = candidates.sort((a, b) => a.stats.durationS - b.stats.durationS);
       } else {
-        routes = [packed ? packedCandidate(graph as PackedRoutingGraph, request.points, request.profile) : graphCandidate(graph as RoutingGraph, request.points, request.profile)];
+        const guide = packed ? packedCandidate(graph as PackedRoutingGraph, request.points, request.profile) : graphCandidate(graph as RoutingGraph, request.points, request.profile);
+        routes = [await refine(guide, request.profile)];
       }
       if (request.alternatives > 0 && !crossesFromKyushu) {
         progress('距離寄りの比較候補を探索中', 0.78);
         const profile = balancedProfile(request.profile);
-        routes.push(packed ? packedCandidate(graph as PackedRoutingGraph, request.points, profile, 'balanced', '距離とのバランス', request.profile) : graphCandidate(graph as RoutingGraph, request.points, profile, 'balanced', '距離とのバランス'));
+        const guide = packed ? packedCandidate(graph as PackedRoutingGraph, request.points, profile, 'balanced', '距離とのバランス', request.profile) : graphCandidate(graph as RoutingGraph, request.points, profile, 'balanced', '距離とのバランス');
+        routes.push(await refine(guide, profile));
       }
       ctx.postMessage({ type: 'result', id: request.id, routes } satisfies WorkerResponse);
       return;

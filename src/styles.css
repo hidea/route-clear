@@ -26,13 +26,14 @@ legend { padding: 0 0 12px; color: var(--mlit-muted); font-size: 10px; font-weig
 .loss-settings fieldset { padding-top: 0; border-top: 0; }
 .point-list { display: grid; gap: 0; padding-block: 2px 8px; }
 .point-row { position: relative; display: grid; grid-template-columns: 26px minmax(0, 1fr) auto; align-items: center; column-gap: 12px; min-block-size: 42px; }
-.point-draggable { cursor: grab; border-radius: 3px; transition: background-color .12s, opacity .12s; }
-.point-draggable:active { cursor: grabbing; }
+.point-draggable { grid-template-columns: 14px 26px minmax(0, 1fr) auto; column-gap: 8px; border-radius: 3px; transition: background-color .12s, opacity .12s; }
+.point-drag-handle { align-self: stretch; display: grid; place-items: center; color: var(--mlit-muted); cursor: grab; font-size: 16px; user-select: none; }
+.point-drag-handle:active { cursor: grabbing; }
 .point-draggable.dragging { opacity: .42; }
 .point-draggable.drag-over { background: var(--mlit-soft); outline: 2px solid var(--mlit-blue); outline-offset: 2px; }
 .point-copy { display: grid; gap: 3px; min-inline-size: 0; }
 .point-row b { color: var(--mlit-muted); font-size: 9px; line-height: 1.2; letter-spacing: .16em; }
-.point-copy span { font-size: 13px; line-height: 1.25; font-variant-numeric: tabular-nums; }
+.point-copy span { font-size: 13px; line-height: 1.25; font-variant-numeric: tabular-nums; user-select: text; cursor: text; }
 .point-dot { display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; font-size: 10px; font-weight: 900; color: white; box-shadow: 0 2px 8px #0006; }
 .point-dot { position: relative; z-index: 1; border: 2px solid var(--point-via); background: var(--point-via); color: #fff; box-shadow: 0 2px 8px #0c446633; }
 .point-dot.start { border-color: var(--point-start); background: var(--point-start); }
@@ -44,7 +45,7 @@ legend { padding: 0 0 12px; color: var(--mlit-muted); font-size: 10px; font-weig
 .point-controls button:hover:not(:disabled) { color: var(--mlit-blue); background: var(--mlit-soft); }
 .point-controls button:disabled { opacity: .25; cursor: default; }
 .point-controls .point-delete { min-inline-size: auto; padding-inline: 5px; font-size: 10px; }
-.point-insert { position: relative; z-index: 2; justify-self: start; inline-size: 22px; block-size: 22px; margin-block: 1px; margin-inline-start: 2px; padding: 0; border: 1px solid var(--mlit-border); border-radius: 50%; background: var(--mlit-surface); color: var(--mlit-blue); font-size: 15px; line-height: 1; }
+.point-insert { position: relative; z-index: 2; justify-self: start; inline-size: 22px; block-size: 22px; margin-block: 1px; margin-inline-start: 24px; padding: 0; border: 1px solid var(--mlit-border); border-radius: 50%; background: var(--mlit-surface); color: var(--mlit-blue); font-size: 15px; line-height: 1; }
 .point-insert::before, .point-insert::after { content: ""; position: absolute; z-index: -1; inset-inline-start: 10px; inline-size: 1px; block-size: 7px; background: var(--mlit-border); }
 .point-insert::before { inset-block-end: 100%; }.point-insert::after { inset-block-start: 100%; }
 .point-insert:hover, .point-insert[aria-pressed="true"] { border-color: var(--mlit-blue); background: var(--mlit-soft); }
