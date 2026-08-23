@@ -28,16 +28,27 @@ class Heap {
   get length() { return this.nodes.length; }
 }
 
-export function nearestPackedNode(graph: PackedRoutingGraph, point: { lat: number; lon: number }) {
-  let best = 0, bestDistance = Infinity;
+export function nearestPackedNodes(graph: PackedRoutingGraph, point: { lat: number; lon: number }, limit = 1, includeLocal = false) {
+  const best: Array<{ node: number; distanceM: number }> = [];
   for (let node = 0; node < graph.latE7.length; node += 1) {
-    let backbone = false;
-    for (let edge = graph.edgeOffsets[node]; edge < graph.edgeOffsets[node + 1]; edge += 1) { const road = graph.highway[edge]; if ((road >= 1 && road <= 8) || road === 16 || road === 17) { backbone = true; break; } }
-    if (!backbone) continue;
+    let eligible = false;
+    for (let edge = graph.edgeOffsets[node]; edge < graph.edgeOffsets[node + 1]; edge += 1) {
+      const road = graph.highway[edge];
+      if (includeLocal ? road >= 1 && road <= 22 : (road >= 1 && road <= 8) || road === 16 || road === 17) { eligible = true; break; }
+    }
+    if (!eligible) continue;
     const value = distance(point.lat, point.lon, graph.latE7[node] / 1e7, graph.lonE7[node] / 1e7);
-    if (value < bestDistance) { bestDistance = value; best = node; }
+    if (best.length < limit || value < best.at(-1)!.distanceM) {
+      best.push({ node, distanceM: value });
+      best.sort((a, b) => a.distanceM - b.distanceM);
+      if (best.length > limit) best.pop();
+    }
   }
-  return best;
+  return best.map((candidate) => candidate.node);
+}
+
+export function nearestPackedNode(graph: PackedRoutingGraph, point: { lat: number; lon: number }, includeLocal = false) {
+  return nearestPackedNodes(graph, point, 1, includeLocal)[0] ?? 0;
 }
 
 export type EdgeLosses = { base: number; signals: number; stopSigns: number; narrowUrban: number; steepClimb: number; switchbacks: number; grade: number; ascentM: number };

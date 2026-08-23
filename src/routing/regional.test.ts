@@ -8,11 +8,11 @@ const tiles: RegionalTile[] = [
 ];
 
 describe('planRegionalSegments', () => {
-  it('重複境界を使って連続経路を地方区間へ分割する', () => {
+  it('現在の地域を重複範囲の出口まで維持して地方区間へ分割する', () => {
     const coordinates: RouteCandidate['coordinates'] = Array.from({ length: 11 }, (_, lon) => [lon, 5, 0]);
     expect(planRegionalSegments(coordinates, tiles)).toEqual([
-      { tile: tiles[0], start: { lat: 5, lon: 0 }, end: { lat: 5, lon: 4 }, startIndex: 0, endIndex: 4 },
-      { tile: tiles[1], start: { lat: 5, lon: 4 }, end: { lat: 5, lon: 10 }, startIndex: 4, endIndex: 10 },
+      { tile: tiles[0], start: { lat: 5, lon: 0 }, end: { lat: 5, lon: 7 }, startIndex: 0, endIndex: 7 },
+      { tile: tiles[1], start: { lat: 5, lon: 7 }, end: { lat: 5, lon: 10 }, startIndex: 7, endIndex: 10 },
     ]);
   });
 

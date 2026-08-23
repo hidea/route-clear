@@ -2,7 +2,7 @@
 import type { Coordinate, RouteCandidate, RouteProfile, RouteRequest, WorkerResponse } from './types';
 import { aStar, edgeCost, nearestNode } from './routing/astar';
 import { attachRoutingShapes, parseRoutingGraph, shapePoint, type PackedRoutingGraph } from './routing/binary';
-import { advanceSignalCluster, expectedRightTurnLoss, nearestPackedNode, packedAStarDetailed, packedEdgeLosses, packedEdgeTurnAngle, packedSignalStopProbability, type SignalClusterState, uncontrolledTurn } from './routing/packedAstar';
+import { advanceSignalCluster, expectedRightTurnLoss, nearestPackedNode, nearestPackedNodes, packedAStarDetailed, packedEdgeLosses, packedEdgeTurnAngle, packedSignalStopProbability, type SignalClusterState, uncontrolledTurn } from './routing/packedAstar';
 import type { GraphEdge, RoutingGraph } from './routing/graph';
 import { isOnKyushu } from './geography';
 import { mergeRegionalCandidates, planRegionalSegments } from './routing/regional';
@@ -195,12 +195,18 @@ function graphCandidate(graph: RoutingGraph, points: Coordinate[], profile: Rout
   };
 }
 
-function packedCandidate(graph: PackedRoutingGraph, points: Coordinate[], profile: RouteProfile, id = 'real-road', name = '実道路・ロス最小', evaluationProfile = profile, options: { avoidFerries?: boolean; avoidFerriesSouthOf?: number } = {}): RouteCandidate {
-  const snapped = points.map((point) => nearestPackedNode(graph, point));
+function packedCandidate(graph: PackedRoutingGraph, points: Coordinate[], profile: RouteProfile, id = 'real-road', name = '実道路・ロス最小', evaluationProfile = profile, options: { avoidFerries?: boolean; avoidFerriesSouthOf?: number } = {}, includeLocalSnaps = false): RouteCandidate {
   const path: number[] = [];
   const pathEdges: number[] = [];
-  for (let index = 1; index < snapped.length; index += 1) {
-    const segment = packedAStarDetailed(graph, snapped[index - 1], snapped[index], profile, options);
+  for (let index = 1; index < points.length; index += 1) {
+    const starts = path.length ? [path.at(-1)!] : nearestPackedNodes(graph, points[index - 1], 8, includeLocalSnaps);
+    const goals = nearestPackedNodes(graph, points[index], 8, includeLocalSnaps);
+    const pairs = starts.flatMap((start, startRank) => goals.map((goal, goalRank) => ({ start, goal, rank: startRank + goalRank }))).sort((a, b) => a.rank - b.rank);
+    let segment = { nodes: [] as number[], edges: [] as number[] };
+    for (const pair of pairs) {
+      segment = packedAStarDetailed(graph, pair.start, pair.goal, profile, options);
+      if (segment.nodes.length) break;
+    }
     if (!segment.nodes.length) throw new Error(`経由区間${index}の実道路経路がありません`);
     path.push(...(path.length ? segment.nodes.slice(1) : segment.nodes));
     pathEdges.push(...segment.edges);
@@ -265,7 +271,9 @@ async function refineWithRegionalGraphs(
   const segments = planRegionalSegments(guide.coordinates, manifest.tiles.filter((tile) => tile.detail));
   if (!segments.length) return guide;
   const parts: RouteCandidate[] = [];
-  const requiredIndexes = requiredPoints.map((point) => {
+  const requiredIndexes = requiredPoints.map((point, pointIndex) => {
+    if (pointIndex === 0) return { point, index: 0 };
+    if (pointIndex === requiredPoints.length - 1) return { point, index: guide.coordinates.length - 1 };
     let bestIndex = 0;
     let bestDistance = Infinity;
     for (let index = 0; index < guide.coordinates.length; index += 1) {
@@ -280,10 +288,12 @@ async function refineWithRegionalGraphs(
     const segment = segments[index];
     const progress = 0.48 + (index / segments.length) * 0.42;
     report(`地方詳細 ${segment.tile.id} (${index + 1}/${segments.length})`, progress);
+    const startRequired = requiredIndexes.find((required) => required.index === segment.startIndex)?.point;
+    const endRequired = requiredIndexes.find((required) => required.index === segment.endIndex)?.point;
     const segmentPoints = [
-      segment.start,
+      startRequired ?? segment.start,
       ...requiredIndexes.filter((required) => required.index > segment.startIndex && required.index < segment.endIndex).map((required) => required.point),
-      segment.end,
+      endRequired ?? segment.end,
     ];
     try {
       const graph = await loadTileGraph(segment.tile, manifest, report, progress);
@@ -294,10 +304,10 @@ async function refineWithRegionalGraphs(
       const snappedEnd = { lat: graph.latE7[endNode] / 1e7, lon: graph.lonE7[endNode] / 1e7 };
       const startSnapM = distance(segment.start, snappedStart);
       const endSnapM = distance(segment.end, snappedEnd);
-      if (startSnapM > 2_000 || endSnapM > 2_000) {
+      if (startSnapM > 5_000 || endSnapM > 5_000) {
         throw new Error(`${segment.tile.id}の境界地点 ${segment.start.lat.toFixed(3)},${segment.start.lon.toFixed(3)} / ${segment.end.lat.toFixed(3)},${segment.end.lon.toFixed(3)} が詳細道路から離れすぎています（${Math.round(startSnapM / 1000)} km / ${Math.round(endSnapM / 1000)} km）`);
       }
-      parts.push(packedCandidate(graph, segmentPoints, routeProfile, `${guide.id}-${segment.tile.id}`, guide.name, evaluationProfile, options));
+      parts.push(packedCandidate(graph, segmentPoints, routeProfile, `${guide.id}-${segment.tile.id}`, guide.name, evaluationProfile, options, true));
     } catch (error) {
       report(`${segment.tile.id}は全国概要で接続: ${error instanceof Error ? error.message : '地方境界を接続できません'}`, progress);
       const fallback = packedCandidate(overviewGraph, segmentPoints, routeProfile, `${guide.id}-${segment.tile.id}-overview`, guide.name, evaluationProfile, options);

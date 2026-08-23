@@ -38,9 +38,10 @@ export function planRegionalSegments<T extends RegionalTile>(
       for (let lookahead = index; lookahead < coordinates.length && contains(tile.bbox, coordinate(coordinates[lookahead])); lookahead += 1) count += 1;
       return count;
     };
-    const currentRemaining = current && eligible.includes(current) ? remaining(current) : -1;
     const alternative = eligible.filter((tile) => tile !== current).sort((a, b) => remaining(b) - remaining(a))[0];
-    const next = alternative && remaining(alternative) > currentRemaining ? alternative : eligible.includes(current!) ? current : alternative;
+    // Keep the active graph through its overlap. Switching as soon as the next
+    // bbox begins can place the seam well outside that graph's actual road mesh.
+    const next = eligible.includes(current!) ? current : alternative;
     if (!next) return [];
     if (next === current) continue;
     if (current && index > startIndex) {
