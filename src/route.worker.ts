@@ -161,7 +161,7 @@ async function findGraph(points: Coordinate[], report?: (message: string, progre
   return { graph: await loadTileGraph(tile, manifest, report), tile, manifest };
 }
 
-function graphCandidate(graph: RoutingGraph, points: Coordinate[], profile: RouteProfile, id = 'real-road', name = '実道路・ロス最小'): RouteCandidate {
+function graphCandidate(graph: RoutingGraph, points: Coordinate[], profile: RouteProfile, id = 'real-road', name = '標準ルート'): RouteCandidate {
   const snapped = points.map((point) => nearestNode(graph, point));
   const path: number[] = [];
   for (let index = 1; index < snapped.length; index += 1) {
@@ -195,7 +195,7 @@ function graphCandidate(graph: RoutingGraph, points: Coordinate[], profile: Rout
   };
 }
 
-function packedCandidate(graph: PackedRoutingGraph, points: Coordinate[], profile: RouteProfile, id = 'real-road', name = '実道路・ロス最小', evaluationProfile = profile, options: { avoidFerries?: boolean; avoidFerriesSouthOf?: number } = {}, includeLocalSnaps = false): RouteCandidate {
+function packedCandidate(graph: PackedRoutingGraph, points: Coordinate[], profile: RouteProfile, id = 'real-road', name = '標準ルート', evaluationProfile = profile, options: { avoidFerries?: boolean; avoidFerriesSouthOf?: number } = {}, includeLocalSnaps = false): RouteCandidate {
   const path: number[] = [];
   const pathEdges: number[] = [];
   for (let index = 1; index < points.length; index += 1) {
@@ -396,7 +396,7 @@ ctx.onmessage = async (event: MessageEvent<RouteRequest>) => {
       if (request.alternatives > 0 && !crossesFromKyushu) {
         progress('距離寄りの比較候補を探索中', 0.78);
         const profile = balancedProfile(request.profile);
-        const guide = packed ? packedCandidate(graph as PackedRoutingGraph, request.points, profile, 'balanced', '距離とのバランス', request.profile) : graphCandidate(graph as RoutingGraph, request.points, profile, 'balanced', '距離とのバランス');
+        const guide = packed ? packedCandidate(graph as PackedRoutingGraph, request.points, profile, 'balanced', '距離優先ルート', request.profile) : graphCandidate(graph as RoutingGraph, request.points, profile, 'balanced', '距離優先ルート');
         routes.push(await refine(guide, profile));
       }
       ctx.postMessage({ type: 'result', id: request.id, routes } satisfies WorkerResponse);
