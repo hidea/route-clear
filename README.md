@@ -12,9 +12,9 @@ npm run data:build
 npm run dev
 ```
 
-`npm run data:build`は約3.75GiBの探索データを`public/data/`へ生成します。初回は約4.8GBのOSM PBFと国土地理院DEMも取得するため、空き容量と通信量を確保してください。PBFとDEMは`.cache/`へ保存され、2回目以降は再利用されます。
+`npm run data:build`は約3.75GiBの未圧縮探索データを生成・検証した後、Brotli圧縮して`public/data/`へ約1.3GiBで保存します。生成中は未圧縮版と圧縮版が一時的に共存するため、十分な空き容量を確保してください。初回は約4.8GBのOSM PBFと国土地理院DEMも取得します。PBFとDEMは`.cache/`へ保存され、2回目以降は再利用されます。
 
-すでに`public/data/manifest.json`と各`.rcg`・`.rcs`が生成済みの場合は、データ生成を省略できます。
+すでに`public/data/manifest.json`と各`.rcg.br`・`.rcs.br`が生成済みの場合は、データ生成を省略できます。既存の未圧縮`.rcg`・`.rcs`だけを変換する場合は`npm run data:compress`を実行します。この処理は圧縮成功後に未圧縮ファイルを削除します。
 
 本番相当の確認:
 
@@ -25,7 +25,7 @@ npm run build
 npm run preview
 ```
 
-`dist/`だけで動作します。
+`dist/`だけで動作します。普段`npm run dev`だけを使う場合は`dist/`は不要で、削除しても次回の`npm run build`で再生成できます。
 
 ## 実装済み
 
@@ -64,13 +64,14 @@ npm run preview
 
 `public/data/manifest.json`に全国概要グラフと8地方の詳細グラフがあります。各エントリは範囲、バイト数、SHA-256を持ちます。
 
-- 合計: 4,027,296,258 bytes（約3.75GiB、未圧縮）
-- 全国概要: 探索グラフ約483MiB＋形状サイドカー約602MiB。制限データを含む初回取得は約1.06GiB
+- 論理サイズ: 4,027,296,258 bytes（約3.75GiB、展開後）
+- 保存サイズ: Brotli圧縮された18ファイルで1,383,876,482 bytes（約1.29GiB）
+- 全国概要: 展開後は探索グラフ約483MiB＋形状サイドカー約602MiB、保存・転送時は合計約378MiB
 - 標高: 国土地理院DEM z10をビルド時に埋め込み
 - 道路: OpenStreetMap PBFをビルド時に変換
-- 道路形状: 探索ノード間のOSM中間形状点とDEM標高を`.rcs`サイドカーへ格納
+- 道路形状: 探索ノード間のOSM中間形状点とDEM標高を`.rcs`サイドカーへ格納し、`.rcs.br`として保存
 
-長距離で全国概要、同一地方内で詳細グラフを選択します。初回取得後のキャッシュはブラウザの保存容量に収まる場合だけ使われ、容量不足でも探索自体は継続します。
+長距離で全国概要、同一地方内で詳細グラフを選択します。`npm run dev`、`npm run preview`、Firebase Hostingはいずれも`.br`へ`Content-Encoding: br`を付け、ブラウザが透過的に展開します。初回取得後のキャッシュはブラウザの保存容量に収まる場合だけ使われ、容量不足でも探索自体は継続します。
 
 地方PBFの実収録範囲はマニフェストの矩形範囲と完全には一致しません。指定点から地方グラフへのスナップが5kmを超えた場合は、誤った遠距離スナップを避けるため全国概要グラフへ自動的に切り替えます。
 
@@ -90,6 +91,7 @@ npm run data:build
 6. 運休フェリー設定をコピー
 7. SHA-256付きマニフェストを生成
 8. 生成データ容量を検査
+9. `.rcg`・`.rcs`をBrotli圧縮し、圧縮成功後に未圧縮版を削除
 
 `public/data/`はすべて生成物で、Git管理対象外です。運休航路の正本は`config/ferry-status.json`としてGit管理します。PBFは`.cache/osm/`、DEMは`.cache/gsi-dem-z10/`へ保存され、2回目以降は再利用されます。初回は約4.8GBのPBFダウンロードが必要です。
 
@@ -101,7 +103,7 @@ npm run data:build
 - CPU: Apple M1
 - メモリ: 16GB
 - OS: macOS 26.5.2（Darwin 25.5.0、arm64）
-- 出力: 9探索グラフ＋9形状サイドカー、合計4,027,296,258 bytes（約3.75GiB）
+- 圧縮前出力: 9探索グラフ＋9形状サイドカー、合計4,027,296,258 bytes（約3.75GiB）。現在のパイプラインでは、この後Brotli圧縮して約1.29GiBで保存
 
 初回はこれに約4.8GBのOSM PBFダウンロードとDEMタイル取得が加わります。取得時間は回線速度と配布元の応答に依存するため、上の13分59秒には含めていません。
 
@@ -118,3 +120,14 @@ node scripts/e2e.mjs
 ```
 
 E2E実行時は別ターミナルで`npm run preview`を起動してください。
+
+## Firebase Hosting
+
+本番データも`.rcg.br`・`.rcs.br`のまま`dist/data/`へコピーされます。`firebase.json`はこれらに`Content-Encoding: br`と`application/octet-stream`を設定し、内容ハッシュ付きURLを1年間キャッシュします。
+
+```sh
+npm run build
+firebase deploy
+```
+
+`npm run build`は`public/data/`を`dist/data/`へコピーするため、ビルド中は約1.3GiB余分に使用します。デプロイ後、ローカルで本番ビルドを使わない場合は`dist/`を削除できます。

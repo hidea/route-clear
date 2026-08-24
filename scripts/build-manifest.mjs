@@ -46,7 +46,7 @@ for (const url of files) {
   const sha256 = createHash('sha256').update(bytes).digest('hex');
   const restrictionsSha256 = createHash('sha256').update(restrictions).digest('hex');
   const shapeSha256 = createHash('sha256').update(shapes).digest('hex');
-  tiles.push({ id, url: `${url}?v=${sha256.slice(0, 16)}`, shapeUrl: `${shapePath}?v=${shapeSha256.slice(0, 16)}`, restrictionsUrl: `${restrictionsPath}?v=${restrictionsSha256.slice(0, 16)}`, bbox: coverageBbox[id] ?? [minLon, minLat, maxLon, maxLat], dataBbox: [minLon, minLat, maxLon, maxLat], bytes: bytes.byteLength, sha256, shapeBytes: shapes.byteLength, shapeSha256, restrictionsBytes: restrictions.byteLength, restrictionsSha256, detail: url !== 'overview.rcg' });
+  tiles.push({ id, url: `${url}.br?v=${sha256.slice(0, 16)}`, shapeUrl: `${shapePath}.br?v=${shapeSha256.slice(0, 16)}`, restrictionsUrl: `${restrictionsPath}?v=${restrictionsSha256.slice(0, 16)}`, bbox: coverageBbox[id] ?? [minLon, minLat, maxLon, maxLat], dataBbox: [minLon, minLat, maxLon, maxLat], bytes: bytes.byteLength, sha256, shapeBytes: shapes.byteLength, shapeSha256, restrictionsBytes: restrictions.byteLength, restrictionsSha256, detail: url !== 'overview.rcg' });
 }
 
 const ferryStatus = await readFile(new URL('../public/data/ferry-status.json', import.meta.url));

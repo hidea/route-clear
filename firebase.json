@@ -5,8 +5,16 @@
     "cleanUrls": true,
     "headers": [
       {
-        "source": "**/*.@(js|css|wasm|bin|rcg)",
+        "source": "**/*.@(js|css|wasm|bin|rcg|rcs|br)",
         "headers": [{ "key": "Cache-Control", "value": "public,max-age=31536000,immutable" }]
+      },
+      {
+        "source": "**/*.br",
+        "headers": [
+          { "key": "Content-Encoding", "value": "br" },
+          { "key": "Content-Type", "value": "application/octet-stream" },
+          { "key": "Vary", "value": "Accept-Encoding" }
+        ]
       },
       {
         "source": "/data/manifest.json",

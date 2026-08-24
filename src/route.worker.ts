@@ -115,7 +115,7 @@ async function loadTileGraph(tile: DataTile, manifest: DataManifest, report?: (m
     const restrictionResponsePromise = tile.restrictionsUrl ? fetch(new URL(tile.restrictionsUrl, baseUrl)) : undefined;
     graphCache.set(url, fetch(url).then(async (response) => {
       if (!response.ok) throw new Error(`道路グラフ: HTTP ${response.status}`);
-      if (!new URL(url).pathname.endsWith('.rcg')) return response.json() as Promise<RoutingGraph>;
+      if (!/\.rcg(?:\.br)?$/.test(new URL(url).pathname)) return response.json() as Promise<RoutingGraph>;
       const graph = parseRoutingGraph(await response.arrayBuffer());
       if (shapeResponsePromise) {
         const shapeResponse = await shapeResponsePromise;

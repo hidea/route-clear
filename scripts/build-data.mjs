@@ -68,4 +68,5 @@ for (const source of sources) {
 await copyFile(new URL('config/ferry-status.json', root), new URL('ferry-status.json', dataDir));
 run('node', ['scripts/build-manifest.mjs']);
 run('node', ['scripts/check-data.mjs']);
+run('node', ['scripts/compress-data.mjs']);
 console.log('DONE public/data');

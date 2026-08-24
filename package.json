@@ -10,6 +10,7 @@
     "check": "tsc -b --pretty false",
     "check:data": "node scripts/check-data.mjs",
     "data:build": "node scripts/build-data.mjs",
+    "data:compress": "node scripts/compress-data.mjs",
     "e2e": "node scripts/e2e.mjs",
     "preview": "vite preview"
   },
