@@ -198,18 +198,53 @@ function junctionHasStraightExit(graph: PackedRoutingGraph, current: number, inc
   return false;
 }
 
+function hasBranchInAngleRange(graph: PackedRoutingGraph, current: number, incoming: number, excludedEdge: number, min: number, max: number) {
+  for (let edge = graph.edgeOffsets[current]; edge < graph.edgeOffsets[current + 1]; edge += 1) {
+    if (edge === excludedEdge || graph.edgeWayIds[edge] === graph.edgeWayIds[incoming]) continue;
+    const angle = packedEdgeTurnAngle(graph, incoming, edge);
+    if (angle >= min && angle <= max) return true;
+  }
+  return false;
+}
+
+function crossesMajorRoadInUrbanArea(graph: PackedRoutingGraph, current: number, incoming: number, outgoing: number) {
+  if (!graph.urban?.[incoming] && !graph.urban?.[outgoing]) return false;
+  const incomingPriority = roadPriority(graph.highway[incoming]);
+  const outgoingPriority = roadPriority(graph.highway[outgoing]);
+  if (incomingPriority === undefined || outgoingPriority === undefined) return false;
+  for (let edge = graph.edgeOffsets[current]; edge < graph.edgeOffsets[current + 1]; edge += 1) {
+    if (edge === outgoing || graph.edgeWayIds[edge] === graph.edgeWayIds[incoming]) continue;
+    const priority = roadPriority(graph.highway[edge]);
+    if (priority !== undefined && priority <= 3 && priority < incomingPriority && priority < outgoingPriority) return true;
+  }
+  return false;
+}
+
 export function uncontrolledTurn(graph: PackedRoutingGraph, previous: number, current: number, outgoingEdge: number, profile: RouteProfile, incomingEdgeOverride = -1) {
   if (graph.flags[current] & 2) return { direction: 'straight' as const, seconds: 0 };
   const incoming = incomingEdgeOverride >= 0 ? incomingEdgeOverride : incomingEdge(graph, previous, current);
-  if (incoming < 0 || graph.edgeWayIds[incoming] === graph.edgeWayIds[outgoingEdge]) return { direction: 'straight' as const, seconds: 0 };
+  if (incoming < 0) return { direction: 'straight' as const, seconds: 0 };
   if (graph.highway[incoming] >= 17 || graph.highway[outgoingEdge] >= 17) return { direction: 'straight' as const, seconds: 0 };
+  const sameWay = graph.edgeWayIds[incoming] === graph.edgeWayIds[outgoingEdge];
   const angle = packedEdgeTurnAngle(graph, incoming, outgoingEdge);
-  if (angle > 45) return graph.flags[current] & 1
+  if (angle > 45) return sameWay || graph.flags[current] & 1
     ? { direction: 'straight' as const, seconds: 0 }
-    : { direction: 'right' as const, seconds: junctionHasStraightExit(graph, current, incoming) ? profile.uncontrolledRightTurnLossSeconds : profile.tJunctionTurnLossSeconds };
+    : { direction: 'right' as const, seconds: junctionHasStraightExit(graph, current, incoming)
+      ? profile.uncontrolledRightTurnLossSeconds + (roadPriority(graph.highway[outgoingEdge])! <= 3
+        && roadPriority(graph.highway[outgoingEdge])! < roadPriority(graph.highway[incoming])! ? profile.majorRoadRightTurnAdditionalLossSeconds : 0)
+      : profile.tJunctionTurnLossSeconds };
   if (angle < -45) {
+    if (sameWay) return { direction: 'straight' as const, seconds: 0 };
     if (graph.flags[current] & 1) return { direction: 'left' as const, seconds: profile.signalLeftTurnLossSeconds };
     return { direction: 'left' as const, seconds: junctionHasStraightExit(graph, current, incoming) ? profile.uncontrolledLeftTurnLossSeconds : profile.tJunctionTurnLossSeconds };
+  }
+  if ((graph.flags[current] & 1) && angle > 10
+    && hasBranchInAngleRange(graph, current, incoming, outgoingEdge, -45, -10)) {
+    return { direction: 'straight' as const, seconds: profile.signalYRightBranchLossSeconds };
+  }
+  if (!(graph.flags[current] & 1) && Math.abs(angle) <= 45
+    && crossesMajorRoadInUrbanArea(graph, current, incoming, outgoingEdge)) {
+    return { direction: 'straight' as const, seconds: profile.majorRoadCrossingLossSeconds };
   }
   return { direction: 'straight' as const, seconds: 0 };
 }

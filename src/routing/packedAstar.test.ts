@@ -41,6 +41,38 @@ describe('packed routing costs', () => {
     };
     expect(uncontrolledTurn(turnGraph, 0, 1, 1, DEFAULT_PROFILE)).toEqual({ direction: 'right', seconds: 25 });
   });
+  it('adds the measured gap-wait loss when turning right onto a major road', () => {
+    const turnGraph = {
+      ...graph,
+      flags: new Uint8Array(4),
+      edgeTo: new Uint32Array([1, 2, 3]), edgeWayIds: new Float64Array([10, 20, 30]),
+      highway: new Uint8Array([10, 3, 10]), startBearing: new Uint8Array([0, 64, 0]), endBearing: new Uint8Array([0, 64, 0]),
+      edgeOffsets: new Uint32Array([0, 1, 3, 3, 3]),
+    };
+    expect(uncontrolledTurn(turnGraph, 0, 1, 1, DEFAULT_PROFILE)).toEqual({ direction: 'right', seconds: 34 });
+  });
+  it('adds a gap-wait loss when crossing a major urban road without signals', () => {
+    const crossingGraph = {
+      ...graph,
+      flags: new Uint8Array(4), urban: new Uint8Array([1, 1, 1]),
+      edgeTo: new Uint32Array([1, 2, 3]), edgeWayIds: new Float64Array([10, 10, 30]),
+      highway: new Uint8Array([10, 10, 3]), startBearing: new Uint8Array([0, 0, 64]), endBearing: new Uint8Array([0, 0, 64]),
+      edgeOffsets: new Uint32Array([0, 1, 3, 3, 3]),
+    };
+    expect(uncontrolledTurn(crossingGraph, 0, 1, 1, DEFAULT_PROFILE)).toEqual({ direction: 'straight', seconds: 11 });
+    crossingGraph.urban.fill(0);
+    expect(uncontrolledTurn(crossingGraph, 0, 1, 1, DEFAULT_PROFILE).seconds).toBe(0);
+  });
+  it('adds a comfort penalty at a signalized Y-junction right branch', () => {
+    const yGraph = {
+      ...graph,
+      flags: new Uint8Array([0, 1, 0, 0]),
+      edgeTo: new Uint32Array([1, 2, 3]), edgeWayIds: new Float64Array([10, 20, 30]),
+      highway: new Uint8Array([3, 3, 3]), startBearing: new Uint8Array([0, 21, 235]), endBearing: new Uint8Array([0, 21, 235]),
+      edgeOffsets: new Uint32Array([0, 1, 3, 3, 3]),
+    };
+    expect(uncontrolledTurn(yGraph, 0, 1, 1, DEFAULT_PROFILE)).toEqual({ direction: 'straight', seconds: 8 });
+  });
   it('adds the left-turn slowdown at a signal', () => {
     const turnGraph = {
       ...graph,

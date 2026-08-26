@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import zlib from 'node:zlib';
 
 const root = path.resolve(import.meta.dirname, '..');
 const resourceDir = path.join(root, 'resources');
@@ -7,6 +8,12 @@ const graphDir = path.join(root, 'public/data/regions');
 const graphNames = ['kanto-region', 'chubu-region', 'tohoku-region'];
 const radiusM = 6_371_000;
 const radians = (value) => value * Math.PI / 180;
+
+function readGraph(name) {
+  const raw = path.join(graphDir, `${name}.rcg`);
+  if (fs.existsSync(raw)) return fs.readFileSync(raw);
+  return zlib.brotliDecompressSync(fs.readFileSync(`${raw}.br`));
+}
 
 function distance(a, b) {
   const dLat = radians(b.lat - a.lat), dLon = radians(b.lon - a.lon);
@@ -173,28 +180,32 @@ function eventFromHit(node, hit) {
     routeDistanceM: points[center].distanceM,
     offsetM: hit.offsetM,
     stopSign: Boolean(node.flags & 2),
+    signal: Boolean(node.flags & 1),
     stopped,
     stationaryS,
     lossS: Math.max(0, traverseS - expectedS),
     direction,
     turnAngle,
     junction,
+    armCount,
     roadContext,
     incomingPriority,
     outgoingPriority,
+    competingPriority,
+    incomingUrban: incoming.urban,
+    outgoingUrban: outgoing.urban,
   };
 }
 
 const rawEvents = [], matchedStops = [];
 for (const graphName of graphNames) {
-  const bytes = fs.readFileSync(path.join(graphDir, `${graphName}.rcg`));
+  const bytes = readGraph(graphName);
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const nodeCount = view.getUint32(4, true), edgeCount = view.getUint32(8, true);
   const candidates = new Map();
   let offset = 12;
   for (let node = 0; node < nodeCount; node += 1, offset += 20) {
     const flags = view.getUint8(offset + 18);
-    if (flags & 1) continue;
     const lat = view.getInt32(offset + 8, true) / 1e7, lon = view.getInt32(offset + 12, true) / 1e7;
     const hits = nearestRideHits(lat, lon);
     if (hits.length) candidates.set(node, { lat, lon, flags, hits, arms: [] });
@@ -203,9 +214,10 @@ for (const graphName of graphNames) {
     const from = view.getUint32(offset, true), to = view.getUint32(offset + 4, true);
     const highway = view.getUint8(offset + 20), way = Number(view.getBigInt64(offset + 12, true));
     const fromCandidate = candidates.get(from);
-    if (fromCandidate) fromCandidate.arms.push({ way, highway, bearing: view.getUint8(offset + 25) / 256 * 360 });
+    const urban = Boolean(view.getUint8(offset + 24) >> 7);
+    if (fromCandidate) fromCandidate.arms.push({ way, highway, urban, bearing: view.getUint8(offset + 25) / 256 * 360 });
     const toCandidate = candidates.get(to);
-    if (toCandidate) toCandidate.arms.push({ way, highway, bearing: (view.getUint8(offset + 26) / 256 * 360 + 180) % 360 });
+    if (toCandidate) toCandidate.arms.push({ way, highway, urban, bearing: (view.getUint8(offset + 26) / 256 * 360 + 180) % 360 });
   }
   for (const candidate of candidates.values()) {
     if (candidate.flags & 2) {
@@ -267,7 +279,7 @@ for (const stopSign of [false, true]) {
     for (const direction of ['straight', 'left', 'right']) {
       for (const roadContext of ['ordinary', 'merge-to-major', 'turn-from-major']) {
         const key = `${stopSign ? 'stop' : 'uncontrolled'}:${junction}:${direction}:${roadContext}`;
-        const selected = events.filter((event) => event.stopSign === stopSign && event.junction === junction
+        const selected = events.filter((event) => !event.signal && event.stopSign === stopSign && event.junction === junction
           && event.direction === direction && event.roadContext === roadContext);
         if (selected.length) groups[key] = stats(selected);
       }

@@ -15,6 +15,9 @@ export type RouteProfile = {
   rightTurnCrosswalkSuccessLossSeconds: number;
   rightTurnCrosswalkMissLossSeconds: number;
   uncontrolledRightTurnLossSeconds: number;
+  majorRoadCrossingLossSeconds: number;
+  majorRoadRightTurnAdditionalLossSeconds: number;
+  signalYRightBranchLossSeconds: number;
   signalLeftTurnLossSeconds: number;
   uncontrolledLeftTurnLossSeconds: number;
   tJunctionTurnLossSeconds: number;
@@ -83,6 +86,9 @@ export const DEFAULT_PROFILE: RouteProfile = {
   rightTurnCrosswalkSuccessLossSeconds: 20,
   rightTurnCrosswalkMissLossSeconds: 50,
   uncontrolledRightTurnLossSeconds: 25,
+  majorRoadCrossingLossSeconds: 11,
+  majorRoadRightTurnAdditionalLossSeconds: 9,
+  signalYRightBranchLossSeconds: 8,
   signalLeftTurnLossSeconds: 6,
   uncontrolledLeftTurnLossSeconds: 16,
   tJunctionTurnLossSeconds: 21,
