@@ -1,5 +1,5 @@
 import { createWriteStream } from 'node:fs';
-import { copyFile, mkdir, rename, stat, unlink } from 'node:fs/promises';
+import { copyFile, mkdir, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { execFileSync } from 'node:child_process';
@@ -64,6 +64,13 @@ for (const source of sources) {
   const restrictionName = source.overview ? 'overview-restrictions.json' : `regions/${source.id}-restrictions.json`;
   run('tools/graph-builder/target/release/extract_restrictions', ['--input', input.pathname, '--output', new URL(restrictionName, dataDir).pathname]);
 }
+
+run('node', ['scripts/merge-routing-graphs.mjs', 'regions/chugoku-region.rcg', 'regions/shikoku.rcg', 'regions/setouchi-corridor.rcg']);
+const setouchiRestrictions = [
+  ...JSON.parse(await readFile(new URL('regions/chugoku-region-restrictions.json', dataDir), 'utf8')),
+  ...JSON.parse(await readFile(new URL('regions/shikoku-restrictions.json', dataDir), 'utf8')),
+];
+await writeFile(new URL('regions/setouchi-corridor-restrictions.json', dataDir), `${JSON.stringify(setouchiRestrictions)}\n`);
 
 await copyFile(new URL('config/ferry-status.json', root), new URL('ferry-status.json', dataDir));
 run('node', ['scripts/build-manifest.mjs']);

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_PROFILE } from '../types';
 import type { PackedRoutingGraph } from './binary';
-import { advanceSignalCluster, expectedRightTurnLoss, packedAStar, packedAStarDetailed, packedEdgeLosses, packedSignalStopProbability, uncontrolledTurn } from './packedAstar';
+import { advanceSignalCluster, expectedRightTurnLoss, packedAStar, packedAStarDetailed, packedEdgeLosses, packedHasConnection, packedSignalStopProbability, uncontrolledTurn } from './packedAstar';
 
 const graph: PackedRoutingGraph = {
   nodeIds: new Float64Array([1, 2, 3, 4]),
@@ -205,6 +205,13 @@ describe('packed routing costs', () => {
     const ferryGraph = { ...graph, highway: new Uint8Array([17, 5, 17, 5]), ferryWayDistanceM: new Map([[10, 200_000]]) };
     const profile = { ...DEFAULT_PROFILE, signalStopProbability: 0, signalPassSlowdownSeconds: 0, ascentLossSecondsPer100M: 0, ferrySpeedKmh: 100 };
     expect(packedAStar(ferryGraph, 0, 3, profile)).toEqual([0, 2, 3]);
+  });
+  it('rejects every ferry way when the configured leg limit is zero', () => {
+    const ferryGraph = { ...graph, highway: new Uint8Array([17, 5, 17, 5]), ferryWayDistanceM: new Map([[10, 1]]) };
+    const profile = { ...DEFAULT_PROFILE, signalStopProbability: 0, signalPassSlowdownSeconds: 0, ascentLossSecondsPer100M: 0, maxFerryLegKm: 0 };
+    expect(packedAStar(ferryGraph, 0, 3, profile)).toEqual([0, 2, 3]);
+    expect(packedHasConnection(ferryGraph, [0], [1], profile)).toBe(false);
+    expect(packedHasConnection(ferryGraph, [0], [3], profile)).toBe(true);
   });
   it('always rejects a suspended ferry way', () => {
     const ferryGraph = { ...graph, highway: new Uint8Array([17, 5, 17, 5]), ferryWayDistanceM: new Map([[10, 20_000]]), blockedFerryWays: new Set([10]) };

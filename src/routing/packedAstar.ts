@@ -250,8 +250,40 @@ export function uncontrolledTurn(graph: PackedRoutingGraph, previous: number, cu
 }
 
 export type PackedPath = { nodes: number[]; edges: number[] };
+type PackedRouteOptions = { avoidFerries?: boolean; avoidFerriesSouthOf?: number };
 
-export function packedAStarDetailed(graph: PackedRoutingGraph, start: number, goal: number, profile: RouteProfile, options: { avoidFerries?: boolean; avoidFerriesSouthOf?: number } = {}): PackedPath {
+const packedEdgeAllowed = (graph: PackedRoutingGraph, node: number, edge: number, profile: RouteProfile, options: PackedRouteOptions) => {
+  if (graph.highway[edge] !== 17) return true;
+  if (graph.blockedFerryWays?.has(graph.edgeWayIds[edge]) || options.avoidFerries) return false;
+  if (options.avoidFerriesSouthOf !== undefined && graph.latE7[node] / 1e7 < options.avoidFerriesSouthOf) return false;
+  return (graph.ferryWayDistanceM.get(graph.edgeWayIds[edge]) ?? Infinity) <= profile.maxFerryLegKm * 1000;
+};
+
+export function packedHasConnection(graph: PackedRoutingGraph, starts: number[], goals: number[], profile: RouteProfile, options: PackedRouteOptions = {}) {
+  const goalSet = new Set(goals);
+  const seen = new Uint8Array(graph.latE7.length);
+  const queue = new Uint32Array(graph.latE7.length);
+  let head = 0, tail = 0;
+  for (const start of starts) if (!seen[start]) { seen[start] = 1; queue[tail++] = start; }
+  while (head < tail) {
+    const node = queue[head++];
+    if (goalSet.has(node)) return true;
+    for (let edge = graph.edgeOffsets[node]; edge < graph.edgeOffsets[node + 1]; edge += 1) {
+      if (!packedEdgeAllowed(graph, node, edge, profile, options)) continue;
+      const target = graph.edgeTo[edge];
+      if (!seen[target]) { seen[target] = 1; queue[tail++] = target; }
+    }
+  }
+  return false;
+}
+
+export function packedAStarDetailed(graph: PackedRoutingGraph, start: number, goal: number, profile: RouteProfile, options: PackedRouteOptions = {}, skipRestrictionFastPath = false): PackedPath {
+  if (!skipRestrictionFastPath && graph.turnRules?.size) {
+    const unrestricted = packedAStarDetailed(graph, start, goal, profile, options, true);
+    const respectsRestrictions = unrestricted.edges.every((edge, index) => index === 0
+      || !restrictedTurn(graph, unrestricted.nodes[index], unrestricted.edges[index - 1], edge));
+    if (unrestricted.nodes.length && respectsRestrictions) return unrestricted;
+  }
   const costs = new Float64Array(graph.latE7.length); costs.fill(Infinity); costs[start] = 0;
   const previous = new Int32Array(graph.latE7.length); previous.fill(-1);
   const previousEdge = new Int32Array(graph.latE7.length); previousEdge.fill(-1);
@@ -262,12 +294,9 @@ export function packedAStarDetailed(graph: PackedRoutingGraph, start: number, go
   while (heap.length) {
     const node = heap.pop()!; if (node === goal) break;
     for (let edge = graph.edgeOffsets[node]; edge < graph.edgeOffsets[node + 1]; edge += 1) {
-      if (graph.highway[edge] === 17 && graph.blockedFerryWays?.has(graph.edgeWayIds[edge])) continue;
-      if (options.avoidFerries && graph.highway[edge] === 17) continue;
-      if (options.avoidFerriesSouthOf !== undefined && graph.highway[edge] === 17 && graph.latE7[node] / 1e7 < options.avoidFerriesSouthOf) continue;
-      if (graph.highway[edge] === 17 && (graph.ferryWayDistanceM.get(graph.edgeWayIds[edge]) ?? Infinity) > profile.maxFerryLegKm * 1000) continue;
+      if (!packedEdgeAllowed(graph, node, edge, profile, options)) continue;
       const incoming = previousEdge[node];
-      if (incoming >= 0 && restrictedTurn(graph, node, incoming, edge)) continue;
+      if (!skipRestrictionFastPath && incoming >= 0 && restrictedTurn(graph, node, incoming, edge)) continue;
       const target = graph.edgeTo[edge], losses = packedEdgeLosses(graph, node, edge, profile, packedSignalStopProbability(graph, edge, profile));
       const cluster = advanceSignalCluster(graph, previous[node], node, edge, {
         count: signalClusterCount[node], distanceM: signalClusterDistanceM[node],

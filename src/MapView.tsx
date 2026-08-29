@@ -37,6 +37,7 @@ export function MapView({ points, routes, selectedRouteId, searchedLocation, poi
       attributionControl: false,
     });
     map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
+    map.addControl(new maplibregl.ScaleControl({ maxWidth: 120, unit: 'metric' }), 'bottom-left');
     map.addControl(new maplibregl.AttributionControl({ compact: true }), 'bottom-right');
     map.on('click', (event) => callbackRef.current({ lat: event.lngLat.lat, lon: event.lngLat.lng }));
     map.on('load', () => {

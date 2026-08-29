@@ -2,7 +2,7 @@
 import type { Coordinate, RouteCandidate, RouteProfile, RouteRequest, WorkerResponse } from './types';
 import { aStar, edgeCost, nearestNode } from './routing/astar';
 import { attachRoutingShapes, parseRoutingGraph, shapePoint, type PackedRoutingGraph } from './routing/binary';
-import { advanceSignalCluster, expectedRightTurnLoss, nearestPackedNode, nearestPackedNodes, packedAStarDetailed, packedEdgeLosses, packedEdgeTurnAngle, packedSignalStopProbability, type SignalClusterState, uncontrolledTurn } from './routing/packedAstar';
+import { advanceSignalCluster, expectedRightTurnLoss, nearestPackedNode, nearestPackedNodes, packedAStarDetailed, packedEdgeLosses, packedEdgeTurnAngle, packedHasConnection, packedSignalStopProbability, type SignalClusterState, uncontrolledTurn } from './routing/packedAstar';
 import type { GraphEdge, RoutingGraph } from './routing/graph';
 import { isOnKyushu } from './geography';
 import { mergeRegionalCandidates, planRegionalSegments } from './routing/regional';
@@ -201,6 +201,7 @@ function packedCandidate(graph: PackedRoutingGraph, points: Coordinate[], profil
   for (let index = 1; index < points.length; index += 1) {
     const starts = path.length ? [path.at(-1)!] : nearestPackedNodes(graph, points[index - 1], 8, includeLocalSnaps);
     const goals = nearestPackedNodes(graph, points[index], 8, includeLocalSnaps);
+    if (!packedHasConnection(graph, starts, goals, profile, options)) throw new Error(`経由区間${index}の実道路経路がありません`);
     const pairs = starts.flatMap((start, startRank) => goals.map((goal, goalRank) => ({ start, goal, rank: startRank + goalRank }))).sort((a, b) => a.rank - b.rank);
     let segment = { nodes: [] as number[], edges: [] as number[] };
     for (const pair of pairs) {
@@ -382,13 +383,17 @@ ctx.onmessage = async (event: MessageEvent<RouteRequest>) => {
         } catch {
           // A missing optional candidate must not discard another independently valid route.
         }
-        progress('臼杵・八幡浜フェリー経由を探索中', 0.76);
-        const ferryPoints = [request.points[0], { lat: 33.126, lon: 131.818 }, { lat: 33.457, lon: 132.437 }, ...request.points.slice(1)];
-        try {
-          const guide = packedCandidate(graph as PackedRoutingGraph, ferryPoints, request.profile, 'usuki-yawatahama', '臼杵→八幡浜フェリー経由');
-          candidates.push(await refine(guide, request.profile, ferryPoints));
-        } catch {
-          // Keep the independently valid Kanmon candidate when this alternative is unavailable.
+        if (request.profile.maxFerryLegKm > 0) {
+          progress('臼杵・八幡浜フェリー経由を探索中', 0.76);
+          const ferryPoints = [request.points[0], { lat: 33.126, lon: 131.818 }, { lat: 33.457, lon: 132.437 }, ...request.points.slice(1)];
+          try {
+            const guide = packedCandidate(graph as PackedRoutingGraph, ferryPoints, request.profile, 'usuki-yawatahama', '臼杵→八幡浜フェリー経由');
+            candidates.push(await refine(guide, request.profile, ferryPoints));
+          } catch {
+            // Keep the independently valid Kanmon candidate when this alternative is unavailable.
+          }
+        } else {
+          progress('フェリー上限が0 kmのためフェリー候補を省略', 0.76);
         }
         if (candidates.length === 0) throw new Error('九州から本州方面への実道路経路がありません');
         routes = candidates.sort((a, b) => a.stats.durationS - b.stats.durationS);

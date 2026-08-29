@@ -1,8 +1,15 @@
 import { createHash } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
+import { brotliDecompressSync } from 'node:zlib';
+
+async function readRoutingFile(url) {
+  try { return await readFile(url); }
+  catch { return brotliDecompressSync(await readFile(new URL(`${url.pathname}.br`, url))); }
+}
 
 const files = [
   'regions/chubu-region.rcg',
+  'regions/setouchi-corridor.rcg',
   'regions/chugoku-region.rcg',
   'regions/hokkaido.rcg',
   'regions/kansai-region.rcg',
@@ -22,16 +29,19 @@ const coverageBbox = {
   'kanto-region': [138.8, 34.5, 141.5, 37.2],
   kyushu: [129.0, 30.8, 132.3, 34.1],
   shikoku: [132.0, 32.6, 134.9, 34.7],
+  // Cross-region island routes such as Shimanami and Tobishima need roads
+  // from both the Chugoku and Shikoku extracts in one connected graph.
+  'setouchi-corridor': [132.3, 33.7, 134.7, 34.8],
   'tohoku-region': [139.0, 36.8, 142.3, 41.7],
 };
 
 const tiles = [];
 for (const url of files) {
-  const bytes = await readFile(new URL(`../public/data/${url}`, import.meta.url));
+  const bytes = await readRoutingFile(new URL(`../public/data/${url}`, import.meta.url));
   const restrictionsPath = url === 'overview.rcg' ? 'overview-restrictions.json' : url.replace(/\.rcg$/, '-restrictions.json');
   const shapePath = url.replace(/\.rcg$/, '.rcs');
   const restrictions = await readFile(new URL(`../public/data/${restrictionsPath}`, import.meta.url));
-  const shapes = await readFile(new URL(`../public/data/${shapePath}`, import.meta.url));
+  const shapes = await readRoutingFile(new URL(`../public/data/${shapePath}`, import.meta.url));
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const nodeCount = view.getUint32(4, true);
   let minLon = Infinity, minLat = Infinity, maxLon = -Infinity, maxLat = -Infinity;
