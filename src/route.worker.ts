@@ -6,6 +6,8 @@ import { advanceSignalCluster, expectedRightTurnLoss, nearestPackedNode, nearest
 import type { GraphEdge, RoutingGraph } from './routing/graph';
 import { isOnKyushu } from './geography';
 import { mergeRegionalCandidates, planRegionalSegments } from './routing/regional';
+import { connectRouteEndpoints } from './routing/routeEndpoints';
+import { nearestRoadSnaps, type RoadSnap } from './routing/roadAccess';
 
 const ctx: DedicatedWorkerGlobalScope = self as unknown as DedicatedWorkerGlobalScope;
 type DataTile = { id: string; url: string; shapeUrl?: string; restrictionsUrl?: string; bbox: [number, number, number, number]; bytes?: number; shapeBytes?: number; detail?: boolean };
@@ -198,17 +200,36 @@ function graphCandidate(graph: RoutingGraph, points: Coordinate[], profile: Rout
 function packedCandidate(graph: PackedRoutingGraph, points: Coordinate[], profile: RouteProfile, id = 'real-road', name = '標準ルート', evaluationProfile = profile, options: { avoidFerries?: boolean; avoidFerriesSouthOf?: number } = {}, includeLocalSnaps = false): RouteCandidate {
   const path: number[] = [];
   const pathEdges: number[] = [];
+  let selectedStartSnap: RoadSnap | undefined;
+  let selectedGoalSnap: RoadSnap | undefined;
+  const competitiveSnaps = (snaps: RoadSnap[]) => {
+    const nearest = snaps[0]?.snapDistanceM ?? Infinity;
+    // Retain both directed copies of the same physical road, while preventing
+    // a more distant parallel street from winning merely because its route is shorter.
+    return snaps.filter((snap) => snap.snapDistanceM <= nearest + 3);
+  };
   for (let index = 1; index < points.length; index += 1) {
-    const starts = path.length ? [path.at(-1)!] : nearestPackedNodes(graph, points[index - 1], 8, includeLocalSnaps);
-    const goals = nearestPackedNodes(graph, points[index], 8, includeLocalSnaps);
-    if (!packedHasConnection(graph, starts, goals, profile, options)) throw new Error(`経由区間${index}の実道路経路がありません`);
-    const pairs = starts.flatMap((start, startRank) => goals.map((goal, goalRank) => ({ start, goal, rank: startRank + goalRank }))).sort((a, b) => a.rank - b.rank);
+    const startSnaps = path.length
+      ? [{ node: path.at(-1)!, access: [] as RouteCandidate['coordinates'], distanceSquared: 0, snapDistanceM: 0, accessDistanceM: 0 }]
+      : competitiveSnaps(nearestRoadSnaps(graph, points[index - 1], 'start'));
+    const goalSnaps = index === points.length - 1
+      ? competitiveSnaps(nearestRoadSnaps(graph, points[index], 'goal'))
+      : nearestPackedNodes(graph, points[index], 8, includeLocalSnaps).map((node) => ({ node, access: [] as RouteCandidate['coordinates'], distanceSquared: 0, snapDistanceM: 0, accessDistanceM: 0 }));
+    if (!startSnaps.length || !goalSnaps.length || !packedHasConnection(graph, startSnaps.map(({ node }) => node), goalSnaps.map(({ node }) => node), profile, options)) throw new Error(`経由区間${index}の実道路経路がありません`);
+    const pairs = startSnaps.flatMap((start, startRank) => goalSnaps.map((goal, goalRank) => ({ start, goal, rank: startRank + goalRank }))).sort((a, b) => a.rank - b.rank);
     let segment = { nodes: [] as number[], edges: [] as number[] };
+    let usedPair: typeof pairs[number] | undefined;
+    let bestScore = Infinity;
     for (const pair of pairs) {
-      segment = packedAStarDetailed(graph, pair.start, pair.goal, profile, options);
-      if (segment.nodes.length) break;
+      const candidate = packedAStarDetailed(graph, pair.start.node, pair.goal.node, profile, options);
+      if (!candidate.nodes.length) continue;
+      const pathDistanceM = candidate.edges.reduce((sum, edge) => sum + graph.distanceDm[edge] / 10, 0);
+      const score = pair.start.accessDistanceM + pathDistanceM + pair.goal.accessDistanceM;
+      if (score < bestScore) { segment = candidate; usedPair = pair; bestScore = score; }
     }
-    if (!segment.nodes.length) throw new Error(`経由区間${index}の実道路経路がありません`);
+    if (!segment.nodes.length || !usedPair) throw new Error(`経由区間${index}の実道路経路がありません`);
+    if (!path.length) selectedStartSnap = usedPair.start;
+    if (index === points.length - 1) selectedGoalSnap = usedPair.goal;
     path.push(...(path.length ? segment.nodes.slice(1) : segment.nodes));
     pathEdges.push(...segment.edges);
   }
@@ -256,7 +277,14 @@ function packedCandidate(graph: PackedRoutingGraph, points: Coordinate[], profil
     }
     coordinates.push([graph.lonE7[to] / 1e7, graph.latE7[to] / 1e7, graph.elevationsDm[to] === -32768 ? 0 : graph.elevationsDm[to] / 10]);
   }
-  return { id, name, coordinates, stats: { distanceM, cyclingDistanceM, ferryDistanceM, trainDistanceM, durationS, lossS, ascentM, signals, signalRightTurns, uncontrolledRightTurns, uncontrolledLeftTurns, stopSigns, steepClimbM, switchbackDescentM, narrowUrbanM, losses } };
+  const connectedCoordinates = path.length && selectedStartSnap && selectedGoalSnap
+    ? [
+      ...selectedStartSnap.access,
+      ...coordinates.slice(selectedStartSnap.access.length && Math.abs(selectedStartSnap.access.at(-1)![0] - coordinates[0][0]) <= 1e-7 && Math.abs(selectedStartSnap.access.at(-1)![1] - coordinates[0][1]) <= 1e-7 ? 1 : 0),
+      ...selectedGoalSnap.access.slice(selectedGoalSnap.access.length && Math.abs(selectedGoalSnap.access[0][0] - coordinates.at(-1)![0]) <= 1e-7 && Math.abs(selectedGoalSnap.access[0][1] - coordinates.at(-1)![1]) <= 1e-7 ? 1 : 0),
+    ]
+    : coordinates;
+  return { id, name, coordinates: connectedCoordinates, stats: { distanceM, cyclingDistanceM, ferryDistanceM, trainDistanceM, durationS, lossS, ascentM, signals, signalRightTurns, uncontrolledRightTurns, uncontrolledLeftTurns, stopSigns, steepClimbM, switchbackDescentM, narrowUrbanM, losses } };
 }
 
 async function refineWithRegionalGraphs(
@@ -355,7 +383,10 @@ ctx.onmessage = async (event: MessageEvent<RouteRequest>) => {
     if (graphSelection && 'latE7' in graphSelection.graph) {
       const snapTooFar = request.points.some((point) => {
         const graph = graphSelection!.graph as PackedRoutingGraph;
-        const node = nearestPackedNode(graph, point);
+        // Detail tiles contain the local streets that user-selected points are
+        // most likely to sit on.  Restricting this check to major roads can
+        // incorrectly reject an otherwise well-covered point.
+        const node = nearestPackedNode(graph, point, Boolean(graphSelection!.tile.detail));
         return distance(point, { lat: graph.latE7[node] / 1e7, lon: graph.lonE7[node] / 1e7 }) > 5_000;
       });
       if (snapTooFar) {
@@ -367,6 +398,9 @@ ctx.onmessage = async (event: MessageEvent<RouteRequest>) => {
       const { graph, tile, manifest } = graphSelection;
       progress('実道路グラフへ地点をスナップ中', 0.45);
       const packed = 'latE7' in graph;
+      // Overview data intentionally snaps to its sparse trunk network. Detail
+      // data can and should snap control points to all routable local streets.
+      const includeLocalSnaps = packed && Boolean(tile.detail);
       const refine = async (guide: RouteCandidate, routeProfile: RouteProfile, requiredPoints = request.points, evaluationProfile = request.profile, options: { avoidFerries?: boolean; avoidFerriesSouthOf?: number } = {}) =>
         packed && tile.id === 'overview'
           ? refineWithRegionalGraphs(guide, graph as PackedRoutingGraph, manifest, requiredPoints, routeProfile, evaluationProfile, progress, options)
@@ -378,7 +412,7 @@ ctx.onmessage = async (event: MessageEvent<RouteRequest>) => {
         progress('関門海峡経由を探索中', 0.58);
         try {
           const options = { avoidFerriesSouthOf: 34.5 };
-          const guide = packedCandidate(graph as PackedRoutingGraph, request.points, request.profile, 'kanmon', '関門海峡経由', request.profile, options);
+          const guide = packedCandidate(graph as PackedRoutingGraph, request.points, request.profile, 'kanmon', '関門海峡経由', request.profile, options, includeLocalSnaps);
           candidates.push(await refine(guide, request.profile, request.points, request.profile, options));
         } catch {
           // A missing optional candidate must not discard another independently valid route.
@@ -387,7 +421,7 @@ ctx.onmessage = async (event: MessageEvent<RouteRequest>) => {
           progress('臼杵・八幡浜フェリー経由を探索中', 0.76);
           const ferryPoints = [request.points[0], { lat: 33.126, lon: 131.818 }, { lat: 33.457, lon: 132.437 }, ...request.points.slice(1)];
           try {
-            const guide = packedCandidate(graph as PackedRoutingGraph, ferryPoints, request.profile, 'usuki-yawatahama', '臼杵→八幡浜フェリー経由');
+            const guide = packedCandidate(graph as PackedRoutingGraph, ferryPoints, request.profile, 'usuki-yawatahama', '臼杵→八幡浜フェリー経由', request.profile, {}, includeLocalSnaps);
             candidates.push(await refine(guide, request.profile, ferryPoints));
           } catch {
             // Keep the independently valid Kanmon candidate when this alternative is unavailable.
@@ -398,16 +432,17 @@ ctx.onmessage = async (event: MessageEvent<RouteRequest>) => {
         if (candidates.length === 0) throw new Error('九州から本州方面への実道路経路がありません');
         routes = candidates.sort((a, b) => a.stats.durationS - b.stats.durationS);
       } else {
-        const guide = packed ? packedCandidate(graph as PackedRoutingGraph, request.points, request.profile) : graphCandidate(graph as RoutingGraph, request.points, request.profile);
+        const guide = packed ? packedCandidate(graph as PackedRoutingGraph, request.points, request.profile, 'real-road', '標準ルート', request.profile, {}, includeLocalSnaps) : graphCandidate(graph as RoutingGraph, request.points, request.profile);
         routes = [await refine(guide, request.profile)];
       }
       if (request.alternatives > 0 && !crossesFromKyushu) {
         progress('距離寄りの比較候補を探索中', 0.78);
         const profile = balancedProfile(request.profile);
-        const guide = packed ? packedCandidate(graph as PackedRoutingGraph, request.points, profile, 'balanced', '距離優先ルート', request.profile) : graphCandidate(graph as RoutingGraph, request.points, profile, 'balanced', '距離優先ルート');
+        const guide = packed ? packedCandidate(graph as PackedRoutingGraph, request.points, profile, 'balanced', '距離優先ルート', request.profile, {}, includeLocalSnaps) : graphCandidate(graph as RoutingGraph, request.points, profile, 'balanced', '距離優先ルート');
         routes.push(await refine(guide, profile));
       }
-      ctx.postMessage({ type: 'result', id: request.id, routes } satisfies WorkerResponse);
+      const connectedRoutes = routes.map((route) => connectRouteEndpoints(route, request.points));
+      ctx.postMessage({ type: 'result', id: request.id, routes: connectedRoutes } satisfies WorkerResponse);
       return;
     }
     throw new Error('日本国内の道路データ範囲に地点を指定してください');

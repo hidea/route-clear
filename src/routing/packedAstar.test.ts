@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_PROFILE } from '../types';
 import type { PackedRoutingGraph } from './binary';
-import { advanceSignalCluster, expectedRightTurnLoss, packedAStar, packedAStarDetailed, packedEdgeLosses, packedHasConnection, packedSignalStopProbability, uncontrolledTurn } from './packedAstar';
+import { advanceSignalCluster, expectedRightTurnLoss, nearestPackedNodes, packedAStar, packedAStarDetailed, packedEdgeLosses, packedHasConnection, packedSignalStopProbability, uncontrolledTurn } from './packedAstar';
 
 const graph: PackedRoutingGraph = {
   nodeIds: new Float64Array([1, 2, 3, 4]),
@@ -18,6 +18,20 @@ const graph: PackedRoutingGraph = {
 };
 
 describe('packed routing costs', () => {
+  it('snaps a control point to its nearby local street when detail snapping is enabled', () => {
+    const snapGraph = {
+      ...graph,
+      latE7: new Int32Array([350000000, 350000000]),
+      lonE7: new Int32Array([1350000000, 1350100000]),
+      edgeTo: new Uint32Array([1, 0]),
+      highway: new Uint8Array([10, 3]),
+      edgeOffsets: new Uint32Array([0, 1, 2]),
+    };
+    const point = { lat: 35, lon: 135.00001 };
+
+    expect(nearestPackedNodes(snapGraph, point, 1, false)).toEqual([1]);
+    expect(nearestPackedNodes(snapGraph, point, 1, true)).toEqual([0]);
+  });
   it('models correlated green and red right-turn outcomes', () => expect(expectedRightTurnLoss(DEFAULT_PROFILE)).toBeCloseTo(29));
   it('uses the measured T-head loss when no straight exit exists', () => {
     const turnGraph = {
