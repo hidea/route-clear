@@ -15,7 +15,7 @@ const graph = {
 } satisfies PackedRoutingGraph;
 
 describe('road endpoint access', () => {
-  it('chooses the nearest road segment before choosing a routing node', () => {
+  it('keeps a control point on its road segment instead of snapping to a nearer parallel-road node', () => {
     const point = { lat: 35.00001, lon: 139.0005 };
     const start = nearestRoadSnaps(graph, point, 'start', 1)[0];
     const goal = nearestRoadSnaps(graph, point, 'goal', 1)[0];

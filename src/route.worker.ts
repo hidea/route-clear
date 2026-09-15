@@ -198,6 +198,20 @@ function graphCandidate(graph: RoutingGraph, points: Coordinate[], profile: Rout
 }
 
 function packedCandidate(graph: PackedRoutingGraph, points: Coordinate[], profile: RouteProfile, id = 'real-road', name = '標準ルート', evaluationProfile = profile, options: { avoidFerries?: boolean; avoidFerriesSouthOf?: number } = {}, includeLocalSnaps = false): RouteCandidate {
+  if (points.length > 2) {
+    const parts = points.slice(1).map((point, index) => packedCandidate(
+      graph,
+      [points[index], point],
+      profile,
+      `${id}-leg-${index + 1}`,
+      name,
+      evaluationProfile,
+      options,
+      includeLocalSnaps,
+    ));
+    return mergeRegionalCandidates(parts, id, name);
+  }
+
   const path: number[] = [];
   const pathEdges: number[] = [];
   let selectedStartSnap: RoadSnap | undefined;
